@@ -1,15 +1,18 @@
 import * as THREE from 'three';
 import { BreedTier, ChickenVisuals, EnemyArchetype, LootItem, LootRarity } from './types';
 import { getWeaponArchetype, getWeaponEnchantment, WeaponArchetype } from './weapons';
+import wallAlbedoSrc from '../assets/images/crypt_ashlar_wall_1796504891778.jpg';
+import floorAlbedoSrc from '../assets/images/crypt_flagstone_floor_1796504891178.jpg';
+import ceilingAlbedoSrc from '../assets/images/vault_stone_ceiling_1796504892837.jpg';
 
 /**
  * Hyper-Realistic PBR Textures, 6 Bespoke Sculpted 3D Weapons, Articulated First-Person Gauntlets,
  * Sculpted Organic Avian Companion, and Multi-Part Articulated Crypt Enemies.
  */
 
-const WALL_ALBEDO_URL = '/src/assets/images/crypt_ashlar_wall_1796504891778.jpg';
-const FLOOR_ALBEDO_URL = '/src/assets/images/crypt_flagstone_floor_1796504891178.jpg';
-const CEILING_ALBEDO_URL = '/src/assets/images/vault_stone_ceiling_1796504892837.jpg';
+const WALL_ALBEDO_URL = wallAlbedoSrc;
+const FLOOR_ALBEDO_URL = floorAlbedoSrc;
+const CEILING_ALBEDO_URL = ceilingAlbedoSrc;
 
 export interface DungeonTextures {
   wallColor: THREE.Texture;

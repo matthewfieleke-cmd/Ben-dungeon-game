@@ -1,6 +1,7 @@
 import React from 'react';
 import { Chicken, MetaProgress } from '../game/types';
 import { ChickenAvatar } from './ChickenAvatar';
+import titleBgSrc from '../assets/images/title_bg_1796497152478.jpg';
 
 interface TitleScreenProps {
   meta: MetaProgress;
@@ -9,7 +10,7 @@ interface TitleScreenProps {
   onOpenCoop: () => void;
 }
 
-const TITLE_BG_SRC = '/src/assets/images/title_bg_1796497152478.jpg';
+const TITLE_BG_SRC = titleBgSrc;
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   meta,
