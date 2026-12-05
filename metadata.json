@@ -1,0 +1,6 @@
+{
+  "name": "Emberclutch",
+  "description": "A turn-based permadeath roguelike featuring procedural dungeons, elemental magic reactions, a deep skill tree, and DNA-driven battle chicken breeding.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
