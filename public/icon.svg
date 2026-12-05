@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#14171f" />
+      <stop offset="100%" stop-color="#090b0e" />
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fde68a" />
+      <stop offset="50%" stop-color="#e59a38" />
+      <stop offset="100%" stop-color="#9a5b13" />
+    </linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f1f5f9" />
+      <stop offset="60%" stop-color="#94a3b8" />
+      <stop offset="100%" stop-color="#475569" />
+    </linearGradient>
+    <linearGradient id="ember" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fb923c" />
+      <stop offset="100%" stop-color="#c2410c" />
+    </linearGradient>
+  </defs>
+
+  <!-- Obsidian Crest Backdrop -->
+  <rect width="512" height="512" rx="96" fill="url(#bg)" />
+
+  <!-- Crossed Falchion Blade & DNA Helix Spear -->
+  <path d="M98 112 C136 164 204 242 384 402 L368 416 C210 278 140 202 98 112 Z" fill="url(#steel)" />
+  <path d="M132 394 C196 318 286 226 410 112 L420 124 C308 238 220 330 144 404 Z" fill="url(#gold)" opacity="0.88" />
+
+  <!-- Octagonal Runed Shield Frame -->
+  <polygon
+    points="256,74 378,128 378,284 256,436 134,284 134,128"
+    fill="#11141a"
+    stroke="url(#gold)"
+    stroke-width="14"
+    stroke-linejoin="round"
+  />
+  <polygon
+    points="256,96 358,142 358,274 256,408 154,274 154,142"
+    fill="none"
+    stroke="#e59a38"
+    stroke-opacity="0.35"
+    stroke-width="4"
+  />
+
+  <!-- Crowned Armored Battle Rooster Silhouette -->
+  <path
+    d="M214 146 L232 120 L256 142 L280 120 L298 146 L310 172 L202 172 Z"
+    fill="url(#gold)"
+  />
+  <path
+    d="M196 220 C196 184 224 166 258 166 C296 166 322 192 324 234 L338 308 L292 346 L236 334 L216 286 C204 288 196 274 202 256 L170 242 L200 228 Z"
+    fill="url(#gold)"
+  />
+  <!-- Glowing Ember Eye & Wattle -->
+  <circle cx="236" cy="214" r="9" fill="#0d0f12" />
+  <circle cx="236" cy="214" r="5" fill="#fbbf24" />
+  <path d="M214 250 C226 260 232 282 220 296 C208 292 204 270 214 250 Z" fill="url(#ember)" />
+
+  <!-- Lower Diamond Rune -->
+  <polygon points="256,368 274,390 256,412 238,390" fill="url(#ember)" stroke="url(#gold)" stroke-width="3" />
+</svg>

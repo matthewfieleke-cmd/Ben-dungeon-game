@@ -1,6 +1,7 @@
 import React from 'react';
 import { Chicken, MetaProgress } from '../game/types';
 import { ChickenAvatar } from './ChickenAvatar';
+import { PWAInstallButton } from './PWAInstallButton';
 import titleBgSrc from '../assets/images/title_bg_1796497152478.jpg';
 
 interface TitleScreenProps {
@@ -138,6 +139,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             >
               Battle Flock ({meta.chickens.length})
             </button>
+            <PWAInstallButton />
           </div>
 
           {/* Quiet Historical Run Metadata (unboxed text, zero pills) */}

@@ -41,6 +41,7 @@ import { SkillTreeModal } from './components/SkillTreeModal';
 import { InventoryModal } from './components/InventoryModal';
 import { CoopDnaModal } from './components/CoopDnaModal';
 import { GameOverModal, PauseModal } from './components/StatusModals';
+import { OfflineIndicator } from './components/OfflineIndicator';
 
 type ActiveOverlay = 'none' | 'skills' | 'inventory' | 'coop';
 
@@ -737,6 +738,7 @@ export default function App() {
           onReturnTitle={() => setScreen('title')}
         />
       )}
+      <OfflineIndicator />
     </div>
   );
 }
