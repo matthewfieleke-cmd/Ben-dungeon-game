@@ -155,10 +155,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
       {/* Single Flat Borderless Control Hint Line in Bottom Safe Margin */}
       <footer className="relative z-10 px-5 md:px-16 lg:px-20 pb-3 md:pb-6 text-[11px] md:text-xs text-[#b5afa4] tracking-wide">
         <span className="hidden md:inline">
-          WASD Move &amp; Strafe · Q/E or Drag Look · 1-5 Spells · F Shrine/Stairs · G Flock · H Hide HUD · Esc Pause · Enter to Start
+          WASD Move &amp; Strafe · Q/E or Drag Look · V Strike · X Swap Weapon · 1-5 Spells · F Shrine/Stairs · G Flock · Esc Pause
         </span>
         <span className="inline md:hidden">
-          Drag to look in 3D · Tap tiles or foes · Use 3D thumb pad &amp; spells
+          Drag to look in 3D · Tap Strike/Swap · Use 3D thumb pad &amp; spells
         </span>
       </footer>
     </main>

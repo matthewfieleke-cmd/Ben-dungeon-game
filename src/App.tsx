@@ -14,6 +14,7 @@ import {
   castSpellAt,
   cloneState,
   createNewRun,
+  cycleEquippedWeapon,
   descendFloor,
   equipInventoryItem,
   getChickenCurrentHp,
@@ -21,6 +22,7 @@ import {
   isAtDnaShrine,
   performPlayerMoveOrAttack,
   performWaitTurn,
+  performWeaponAttackOrFlourish,
   recoverUnequippedChickens,
   salvageInventoryItem,
   setHeroFacing,
@@ -212,6 +214,28 @@ export default function App() {
     },
     [screen, overlay]
   );
+
+  const handleCycleWeapon = useCallback(() => {
+    if (screen !== 'playing' || overlay !== 'none') return;
+    setGameState((prev) => {
+      const next = cycleEquippedWeapon(prev, activeChicken);
+      if (next !== prev) {
+        soundEngine.play('loot');
+      }
+      return next;
+    });
+  }, [screen, overlay, activeChicken]);
+
+  const handleWeaponAttack = useCallback(() => {
+    if (screen !== 'playing' || overlay !== 'none') return;
+    const res = performWeaponAttackOrFlourish(gameState, activeChicken, meta.chickens);
+    if (res.outcome) {
+      applyTurnOutcome(res.outcome);
+    } else if (res.swungAir) {
+      setGameState(res.state);
+      soundEngine.play('hit');
+    }
+  }, [screen, overlay, gameState, activeChicken, meta.chickens, applyTurnOutcome]);
 
   const handleInteractTile = useCallback(() => {
     if (screen !== 'playing' || overlay !== 'none') return;
@@ -422,6 +446,8 @@ export default function App() {
     startNewExpedition,
     handleRelativeMove,
     handleTurnStep,
+    handleWeaponAttack,
+    handleCycleWeapon,
     handleWait,
     handleSelectSpell,
     handleInteractTile,
@@ -433,6 +459,8 @@ export default function App() {
     startNewExpedition,
     handleRelativeMove,
     handleTurnStep,
+    handleWeaponAttack,
+    handleCycleWeapon,
     handleWait,
     handleSelectSpell,
     handleInteractTile,
@@ -548,6 +576,12 @@ export default function App() {
       } else if (key === 'e' || e.key === 'ArrowRight') {
         e.preventDefault();
         h.handleTurnStep(1);
+      } else if (key === 'v') {
+        e.preventDefault();
+        h.handleWeaponAttack();
+      } else if (key === 'x') {
+        e.preventDefault();
+        h.handleCycleWeapon();
       } else if (e.key === ' ' || e.key === '.') {
         e.preventDefault();
         h.handleWait();
@@ -610,6 +644,8 @@ export default function App() {
             onToggleHudCollapse={() => setHudCollapsed((c) => !c)}
             onRelativeMove={handleRelativeMove}
             onTurnStep={handleTurnStep}
+            onWeaponAttack={handleWeaponAttack}
+            onCycleWeapon={handleCycleWeapon}
             onSelectSpell={handleSelectSpell}
             onWait={handleWait}
             onInteractTile={handleInteractTile}

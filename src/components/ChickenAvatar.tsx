@@ -1,6 +1,5 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import { Chicken } from '../game/types';
-import { getChickenPixelRects } from '../game/pixelArt';
 
 interface ChickenAvatarProps {
   chicken: Chicken;
@@ -9,7 +8,7 @@ interface ChickenAvatarProps {
 }
 
 /**
- * Crisp 16x16 Pixel-Art Battle Chicken portrait driven directly by its decoded DNA visuals.
+ * Richly shaded vector avian portrait driven directly by the chicken's decoded DNA visuals.
  */
 export const ChickenAvatar: React.FC<ChickenAvatarProps> = ({
   chicken,
@@ -18,54 +17,146 @@ export const ChickenAvatar: React.FC<ChickenAvatarProps> = ({
 }) => {
   const { visuals, breedTier } = chicken;
   const isRare = breedTier === 'Exotic' || breedTier === 'Mythic';
-
-  const pixelRects = useMemo(() => getChickenPixelRects(visuals), [visuals]);
+  const uid = React.useId().replace(/:/g, '');
 
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 18 18"
-      shapeRendering="crispEdges"
-      className={`pixelated ${className}`}
+      viewBox="0 0 64 64"
+      className={className}
       role="img"
       aria-label={`${chicken.name}, ${chicken.breedName}`}
     >
-      {/* Crisp dark pixel pedestal frame */}
-      <rect x="0" y="0" width="18" height="18" fill="#12151c" />
-      <rect x="0" y="0" width="18" height="1" fill={isRare ? '#e59a38' : '#2d3442'} />
-      <rect x="0" y="17" width="18" height="1" fill={isRare ? '#92400e' : '#1b2029'} />
-      <rect x="0" y="0" width="1" height="18" fill={isRare ? '#c27a26' : '#252b36'} />
-      <rect x="17" y="0" width="1" height="18" fill={isRare ? '#92400e' : '#1b2029'} />
+      <defs>
+        <radialGradient id={`bg-${uid}`} cx="50%" cy="42%" r="60%">
+          <stop offset="0%" stopColor="#232938" />
+          <stop offset="100%" stopColor="#0f1219" />
+        </radialGradient>
+        <linearGradient id={`body-${uid}`} x1="0" y1="0" x2="0.8" y2="1">
+          <stop offset="0%" stopColor={visuals.primaryColor} />
+          <stop offset="100%" stopColor="#1a1c24" />
+        </linearGradient>
+        <linearGradient id={`wing-${uid}`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor={visuals.secondaryColor} />
+          <stop offset="100%" stopColor={visuals.primaryColor} />
+        </linearGradient>
+        <linearGradient id={`gold-${uid}`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#fef08a" />
+          <stop offset="55%" stopColor="#e59a38" />
+          <stop offset="100%" stopColor="#78350f" />
+        </linearGradient>
+      </defs>
 
-      {/* Pixelated rare breed aura glow */}
+      {/* Framed Dark Slate Medallion */}
+      <rect
+        x="1.5"
+        y="1.5"
+        width="61"
+        height="61"
+        rx="8"
+        fill={`url(#bg-${uid})`}
+        stroke={isRare ? '#e59a38' : '#363e50'}
+        strokeWidth="2"
+      />
+
+      {/* Rare DNA Aura Halo */}
       {isRare && visuals.auraColor && (
-        <g opacity="0.28">
-          <rect x="3" y="3" width="12" height="12" fill={visuals.auraColor} />
-          <rect x="2" y="5" width="14" height="8" fill={visuals.auraColor} />
-          <rect x="5" y="2" width="8" height="14" fill={visuals.auraColor} />
-        </g>
+        <circle cx="32" cy="33" r="22" fill={visuals.auraColor} opacity="0.2" />
       )}
 
-      {/* Pixel ground shadow */}
-      <rect x="4" y="15" width="10" height="1" fill="#090b0f" opacity="0.85" />
-      <rect x="5" y="16" width="8" height="1" fill="#090b0f" opacity="0.55" />
+      {/* Ground Contact Shadow */}
+      <ellipse cx="31" cy="55" rx="16" ry="3.5" fill="#07080c" opacity="0.75" />
 
-      {/* Handcrafted 16x16 DNA-colored pixel chicken centered in 18x18 frame */}
-      <g transform="translate(1, 1)">
-        {pixelRects.map((r, i) => (
-          <rect key={i} x={r.x} y={r.y} width={1} height={1} fill={r.color} />
-        ))}
+      {/* Talons & Spurs */}
+      <g stroke="#b45309" strokeWidth="2.4" strokeLinecap="round">
+        <line x1="26" y1="45" x2="25" y2="54" />
+        <line x1="35" y1="45" x2="36" y2="54" />
+        <line x1="22" y1="54" x2="28" y2="54" />
+        <line x1="33" y1="54" x2="40" y2="54" />
       </g>
 
-      {/* Mythic corner pixel sparkles */}
-      {breedTier === 'Mythic' && (
-        <g fill="#fef08a">
-          <rect x="2" y="2" width="1" height="1" />
-          <rect x="15" y="3" width="1" height="1" />
-          <rect x="14" y="14" width="1" height="1" />
-        </g>
+      {/* Sweeping Tail Plumes */}
+      <g stroke="#0b0d12" strokeWidth="1.2" strokeLinejoin="round">
+        <path
+          d="M20 36 C10 31, 7 21, 13 15 C16 21, 19 26, 24 31 Z"
+          fill={`url(#wing-${uid})`}
+        />
+        {(visuals.tailPlume === 'phoenix' || visuals.tailPlume === 'swept' || visuals.tailPlume === 'voltaic') && (
+          <path
+            d="M18 40 C7 38, 5 28, 9 22 C13 27, 16 32, 22 36 Z"
+            fill={visuals.secondaryColor}
+          />
+        )}
+      </g>
+
+      {/* Sculpted Feathered Body & Breast */}
+      <path
+        d="M19 36 C19 26, 26 22, 34 22 C43 22, 47 29, 46 38 C45 46, 38 49, 29 49 C22 49, 19 43, 19 36 Z"
+        fill={`url(#body-${uid})`}
+        stroke="#0b0d12"
+        strokeWidth="1.5"
+      />
+
+      {/* Armored Vanguard Collar */}
+      <path
+        d="M35 27 C41 28, 45 33, 45 39 C41 41, 37 39, 35 34 Z"
+        fill={`url(#gold-${uid})`}
+        stroke="#0b0d12"
+        strokeWidth="1.1"
+      />
+
+      {/* Layered Wing Pinions */}
+      <path
+        d="M23 32 C29 30, 36 33, 37 39 C34 43, 26 44, 22 39 Z"
+        fill={`url(#wing-${uid})`}
+        stroke="#0b0d12"
+        strokeWidth="1.3"
+      />
+
+      {/* Neck & Head */}
+      <path
+        d="M32 26 C32 18, 36 14, 41 14 C46 14, 49 18, 48 24 C47 29, 42 31, 36 30 Z"
+        fill={visuals.primaryColor}
+        stroke="#0b0d12"
+        strokeWidth="1.4"
+      />
+
+      {/* Genetic Crest / Crown */}
+      {visuals.crestStyle === 'crown' || visuals.crestStyle === 'halo' ? (
+        <polygon
+          points="36,15 38,8 41,12 44,7 47,12 49,9 48,16"
+          fill={`url(#gold-${uid})`}
+          stroke="#0b0d12"
+          strokeWidth="1.1"
+        />
+      ) : (
+        <path
+          d="M36 15 C36 9, 40 7, 42 11 C44 7, 48 9, 47 15 Z"
+          fill={visuals.crestStyle === 'crystal' ? '#38bdf8' : visuals.combColor}
+          stroke="#0b0d12"
+          strokeWidth="1.1"
+        />
       )}
+
+      {/* Curved Raptor Beak & Wattle */}
+      <path
+        d="M47 19 L56 22 L47 25 Z"
+        fill={`url(#gold-${uid})`}
+        stroke="#0b0d12"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M46 24 C48 28, 45 31, 43 28 Z"
+        fill={visuals.combColor}
+        stroke="#0b0d12"
+        strokeWidth="1"
+      />
+
+      {/* Glossy Eye with Specular Highlight */}
+      <circle cx="43.5" cy="19.5" r="2.3" fill="#090b10" />
+      <circle cx="44.2" cy="18.8" r="0.85" fill="#ffffff" />
     </svg>
   );
 };

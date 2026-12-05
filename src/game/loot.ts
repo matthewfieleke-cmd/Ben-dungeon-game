@@ -62,7 +62,7 @@ export function generateEquipment(
   rng: SeededRng,
   floor: number,
   id: string,
-  opts?: { slot?: EquipSlot; guaranteedRare?: boolean }
+  opts?: { slot?: EquipSlot; guaranteedRare?: boolean; forcedWeaponBase?: string; forcedPrefix?: string }
 ): LootItem {
   const slots: EquipSlot[] = ['weapon', 'armor', 'relic', 'spur_harness'];
   const slot = opts?.slot ?? rng.pick(slots);
@@ -80,7 +80,7 @@ export function generateEquipment(
 
   let baseName = '';
   if (slot === 'weapon') {
-    baseName = rng.pick(WEAPON_BASES);
+    baseName = opts?.forcedWeaponBase ?? rng.pick(WEAPON_BASES);
     stats.atk = Math.max(3, Math.round(4 * scale));
     stats.critChance = Number((0.03 * rarityMult[rarity]).toFixed(2));
   } else if (slot === 'armor') {
@@ -103,7 +103,15 @@ export function generateEquipment(
 
   let prefix = '';
   const used = new Set<string>();
-  for (let i = 0; i < affixCount; i++) {
+  if (opts?.forcedPrefix) {
+    const forced = AFFIXES.find((a) => a.prefix === opts.forcedPrefix);
+    if (forced) {
+      used.add(forced.prefix);
+      forced.apply(stats, scale * 0.65);
+      prefix = forced.prefix;
+    }
+  }
+  for (let i = used.size; i < affixCount; i++) {
     const affix = rng.pick(AFFIXES);
     if (used.has(affix.prefix)) continue;
     used.add(affix.prefix);

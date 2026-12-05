@@ -2,6 +2,8 @@ import React from 'react';
 import { Chicken, EquipSlot, GameState } from '../game/types';
 import { RARITY_COLORS, RARITY_LABELS, SLOT_LABELS } from '../game/loot';
 import { getDerivedStats } from '../game/engine';
+import { getWeaponArchetype, WEAPON_SPECS } from '../game/weapons';
+import { WeaponIcon } from './WeaponIcon';
 
 interface InventoryModalProps {
   gameState: GameState;
@@ -40,7 +42,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
               Expedition Pack &amp; Loadout
             </h2>
             <p className="hidden sm:block text-xs text-[#9a958b] mt-0.5">
-              Equip dungeon relics, outfit your battle chicken’s spur harness, or salvage spare loot for Coop Grain
+              Equip bespoke 3D weapons and dungeon relics, outfit your battle chicken’s spur harness, or salvage spare loot for Coop Grain
             </p>
           </div>
           <button
@@ -63,6 +65,8 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
               <div className="space-y-2.5">
                 {SLOTS.map((slot) => {
                   const item = hero.equipment[slot];
+                  const isWeapon = slot === 'weapon' && item;
+                  const weaponSpec = isWeapon ? WEAPON_SPECS[getWeaponArchetype(item)] : null;
                   return (
                     <div
                       key={slot}
@@ -77,10 +81,22 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                         )}
                       </div>
                       {item ? (
-                        <>
-                          <div className="text-sm font-semibold text-[#f0eae0]">{item.name}</div>
-                          <div className="text-xs font-mono-tabular text-[#c4beb4]">{item.description}</div>
-                        </>
+                        <div className="flex items-center gap-2.5 mt-0.5">
+                          {isWeapon && (
+                            <div className="w-9 h-9 rounded-sm bg-[#11141a] border border-[#e2d6c2]/14 flex items-center justify-center shrink-0">
+                              <WeaponIcon item={item} size={28} />
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-semibold text-[#f0eae0] truncate">{item.name}</div>
+                            {weaponSpec && (
+                              <div className="text-[11px] text-[#e59a38] truncate">
+                                Style: {weaponSpec.styleName}
+                              </div>
+                            )}
+                            <div className="text-xs font-mono-tabular text-[#c4beb4]">{item.description}</div>
+                          </div>
+                        </div>
                       ) : (
                         <div className="text-xs text-[#736e65] italic">Empty Slot</div>
                       )}
@@ -93,7 +109,7 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
             {/* Derived Combat Summary */}
             <div className="p-4 rounded-md bg-[#191d25] border border-[#e2d6c2]/14">
               <h3 className="text-xs font-semibold text-[#e59a38] mb-3">
-                Derived Combat Telemetry
+                Derived Combat Attributes
               </h3>
               <div className="grid grid-cols-2 gap-y-2 gap-x-4 text-xs font-mono-tabular">
                 <div className="flex justify-between">
@@ -149,50 +165,68 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {hero.inventory.map((item) => (
-                  <div
-                    key={item.id}
-                    className="p-3.5 rounded-md bg-[#191d25] border border-[#e2d6c2]/14 flex flex-col justify-between gap-3"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span style={{ color: RARITY_COLORS[item.rarity] }} className="font-semibold">
-                          {RARITY_LABELS[item.rarity]} · {item.slot ? SLOT_LABELS[item.slot] : 'Consumable'}
-                        </span>
-                        <span className="font-mono-tabular text-[#9a958b]">F{item.floorFound}</span>
+                {hero.inventory.map((item) => {
+                  const isWeapon = item.kind === 'equipment' && item.slot === 'weapon';
+                  const weaponSpec = isWeapon ? WEAPON_SPECS[getWeaponArchetype(item)] : null;
+                  return (
+                    <div
+                      key={item.id}
+                      className="p-3.5 rounded-md bg-[#191d25] border border-[#e2d6c2]/14 flex flex-col justify-between gap-3"
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span style={{ color: RARITY_COLORS[item.rarity] }} className="font-semibold">
+                            {RARITY_LABELS[item.rarity]} · {item.slot ? SLOT_LABELS[item.slot] : 'Consumable'}
+                          </span>
+                          <span className="font-mono-tabular text-[#9a958b]">F{item.floorFound}</span>
+                        </div>
+                        <div className="flex items-center gap-2.5 mt-1.5">
+                          {isWeapon && (
+                            <div className="w-8 h-8 rounded-sm bg-[#11141a] border border-[#e2d6c2]/14 flex items-center justify-center shrink-0">
+                              <WeaponIcon item={item} size={24} />
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-semibold text-[#f0eae0] truncate">{item.name}</div>
+                            {weaponSpec && (
+                              <div className="text-[11px] text-[#e59a38] truncate">
+                                {weaponSpec.styleName}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        <div className="text-xs text-[#c4beb4] mt-1 leading-snug">{item.description}</div>
                       </div>
-                      <div className="text-sm font-semibold text-[#f0eae0] mt-1">{item.name}</div>
-                      <div className="text-xs text-[#c4beb4] mt-1 leading-snug">{item.description}</div>
-                    </div>
 
-                    <div className="flex items-center gap-2 pt-2 border-t border-[#e2d6c2]/10">
-                      {item.kind === 'equipment' ? (
+                      <div className="flex items-center gap-2 pt-2 border-t border-[#e2d6c2]/10">
+                        {item.kind === 'equipment' ? (
+                          <button
+                            type="button"
+                            onClick={() => onEquip(item.id)}
+                            className="flex-1 min-h-[40px] px-3 py-1.5 rounded-sm bg-[#e59a38] hover:bg-[#f0aa4d] text-[#111318] font-semibold text-xs cursor-pointer transition-colors"
+                          >
+                            Equip
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onUseConsumable(item.id)}
+                            className="flex-1 min-h-[40px] px-3 py-1.5 rounded-sm bg-[#2563eb] hover:bg-[#3b82f6] text-white font-semibold text-xs cursor-pointer transition-colors"
+                          >
+                            Use
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => onEquip(item.id)}
-                          className="flex-1 min-h-[40px] px-3 py-1.5 rounded-sm bg-[#e59a38] hover:bg-[#f0aa4d] text-[#111318] font-semibold text-xs cursor-pointer transition-colors"
+                          onClick={() => onSalvage(item.id)}
+                          className="min-h-[40px] px-3 py-1.5 rounded-sm bg-[#232833] hover:bg-[#2f3644] text-[#d6cfc2] text-xs cursor-pointer transition-colors whitespace-nowrap"
                         >
-                          Equip
+                          Salvage (+{item.value}G)
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => onUseConsumable(item.id)}
-                          className="flex-1 min-h-[40px] px-3 py-1.5 rounded-sm bg-[#2563eb] hover:bg-[#3b82f6] text-white font-semibold text-xs cursor-pointer transition-colors"
-                        >
-                          Use
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => onSalvage(item.id)}
-                        className="min-h-[40px] px-3 py-1.5 rounded-sm bg-[#232833] hover:bg-[#2f3644] text-[#d6cfc2] text-xs cursor-pointer transition-colors whitespace-nowrap"
-                      >
-                        Salvage (+{item.value}G)
-                      </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

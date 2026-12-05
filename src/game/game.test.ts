@@ -361,3 +361,86 @@ test('First-person 3D orientation, relative movement, wide corridors, and open s
   assert.equal(rotated.hero.facing, 2);
 });
 
+test('All 6 hyper-realistic weapon archetypes map cleanly, cycle in loadout, and drive distinct multi-phase attack kinematics', async () => {
+  const {
+    WEAPON_SPECS,
+    getWeaponArchetype,
+    getWeaponEnchantment,
+    sampleWeaponAttackPose,
+  } = await import('./weapons');
+  const { cycleEquippedWeapon, performWeaponAttackOrFlourish } = await import('./engine');
+
+  const sampleItems = [
+    { name: 'Traveler Ironblade', expected: 'ironblade' },
+    { name: 'Molten Basalt Cleaver', expected: 'basalt_cleaver' },
+    { name: 'Glacial Runed Halberd', expected: 'runed_halberd' },
+    { name: 'Scorching Cinder Glaive', expected: 'cinder_glaive' },
+    { name: 'Vampiric Crypt Falchion', expected: 'crypt_falchion' },
+    { name: 'Crackling Voltaic Spear', expected: 'voltaic_spear' },
+  ] as const;
+
+  const seenArchetypes = new Set<string>();
+  for (const entry of sampleItems) {
+    const fakeItem = {
+      id: entry.expected,
+      name: entry.name,
+      rarity: 'rare' as const,
+      kind: 'equipment' as const,
+      slot: 'weapon' as const,
+      stats: { atk: 9 },
+      description: '+9 ATK',
+      value: 14,
+      floorFound: 1,
+    };
+    const arch = getWeaponArchetype(fakeItem);
+    assert.equal(arch, entry.expected);
+    seenArchetypes.add(arch);
+
+    // Boundary continuity at p = 0 and p = 1, active slash intensity during strike window
+    const startPose = sampleWeaponAttackPose(arch, 0);
+    const endPose = sampleWeaponAttackPose(arch, 1);
+    const peakSlash = Math.max(
+      sampleWeaponAttackPose(arch, 0.36).slashIntensity,
+      sampleWeaponAttackPose(arch, 0.45).slashIntensity
+    );
+    assert.deepEqual(startPose.posOffset, [0, 0, 0]);
+    assert.deepEqual(endPose.posOffset, [0, 0, 0]);
+    assert.equal(startPose.slashIntensity, 0);
+    assert.equal(endPose.slashIntensity, 0);
+    assert.ok(peakSlash > 0.5, `${arch} should emit strong slashIntensity during strike window`);
+    assert.ok(WEAPON_SPECS[arch].swingDuration >= 0.35);
+    assert.ok(getWeaponEnchantment(fakeItem).glowCss.startsWith('#'));
+  }
+  assert.equal(seenArchetypes.size, 6);
+
+  // Crypt Falchion executes a twin scimitar flurry with two distinct active slash peaks
+  assert.ok(sampleWeaponAttackPose('crypt_falchion', 0.3).slashIntensity > 0.85);
+  assert.ok(sampleWeaponAttackPose('crypt_falchion', 0.59).slashIntensity > 0.85);
+
+  // Verify distinct physical trajectories: Voltaic Spear lunges forward (-Z), Basalt Cleaver lifts high (+Y) on windup
+  const spearThrust = sampleWeaponAttackPose('voltaic_spear', 0.5);
+  const cleaverWindup = sampleWeaponAttackPose('basalt_cleaver', 0.25);
+  const halberdSweep = sampleWeaponAttackPose('runed_halberd', 0.55);
+  assert.ok(spearThrust.posOffset[2] < -0.4, 'Voltaic spear should thrust deep forward along -Z');
+  assert.ok(cleaverWindup.posOffset[1] > 0.18, 'Basalt cleaver should raise high overhead during windup');
+  assert.ok(halberdSweep.posOffset[0] < -0.25, 'Runed halberd should sweep wide across horizontal X');
+
+  // Verify new runs include contrasting spare weapons, cycleEquippedWeapon rotates them, and flourish emits hero slash event
+  const [ignis] = createStarterFlock();
+  const run = createNewRun(7171, ignis);
+  assert.equal(getWeaponArchetype(run.hero.equipment.weapon), 'ironblade');
+  const swapped1 = cycleEquippedWeapon(run, ignis);
+  assert.equal(getWeaponArchetype(swapped1.hero.equipment.weapon), 'voltaic_spear');
+  const swapped2 = cycleEquippedWeapon(swapped1, ignis);
+  assert.equal(getWeaponArchetype(swapped2.hero.equipment.weapon), 'basalt_cleaver');
+
+  const flourish = performWeaponAttackOrFlourish(swapped1, ignis);
+  assert.equal(flourish.swungAir, true);
+  assert.ok(
+    flourish.state.visualEvents.some(
+      (ev) => ev.kind === 'slash' && ev.actor === 'hero' && ev.weaponArchetype === 'voltaic_spear'
+    )
+  );
+});
+
+

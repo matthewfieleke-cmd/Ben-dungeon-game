@@ -393,6 +393,31 @@ export function generateDungeonFloor(
     });
   }
 
+  // Guaranteed forged weapon pickup 2 tiles forward in Room 0 so players immediately see & can collect a distinct 3D weapon
+  const visWeaponCandidates: Point[] = [
+    { x: playerSpawn.x + fwd.dx * 2, y: playerSpawn.y + fwd.dy * 2 },
+    { x: playerSpawn.x + fwd.dx * 2 + right.dx, y: playerSpawn.y + fwd.dy * 2 + right.dy },
+    { x: playerSpawn.x + fwd.dx, y: playerSpawn.y + fwd.dy },
+  ];
+  const starterWeaponPos = visWeaponCandidates.find(
+    (p) =>
+      tiles[p.y]?.[p.x]?.terrain === 'floor' &&
+      (p.x !== companionSpawn.x || p.y !== companionSpawn.y) &&
+      (p.x !== starterLootPos.x || p.y !== starterLootPos.y)
+  );
+  if (starterWeaponPos) {
+    groundLoot.push({
+      id: `gloot-${nextId}`,
+      x: starterWeaponPos.x,
+      y: starterWeaponPos.y,
+      item: generateEquipment(rng, floor, `item-${nextId++}`, {
+        slot: 'weapon',
+        forcedWeaponBase: floor === 1 ? 'Cinder Glaive' : undefined,
+        forcedPrefix: floor === 1 ? 'Scorching' : undefined,
+      }),
+    });
+  }
+
   for (let i = 1; i < rooms.length; i++) {
     const r = rooms[i];
     if (rng.chance(0.68)) {

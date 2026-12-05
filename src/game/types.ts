@@ -285,6 +285,9 @@ export interface VisualEvent {
   chainTiles?: Point[];
   intensity?: number;
   targetId?: string;
+  actor?: 'hero' | 'companion' | 'enemy';
+  actorId?: string;
+  weaponArchetype?: string;
 }
 
 export interface FallenRunRecord {

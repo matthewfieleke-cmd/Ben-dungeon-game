@@ -19,6 +19,7 @@ import { applyElementToTile, inBounds, tickEnvironmentSurfaces } from './element
 import { canUnlockSkill, computeSkillModifiers, SKILL_TREE, SPELL_DEFINITIONS } from './skills';
 import { createStarterEquipment, generateConsumable, generateEquipment, sumEquipmentStats } from './loot';
 import { FACING_DELTAS, rotateFacing } from './firstPerson';
+import { getWeaponArchetype, getWeaponEnchantment, WEAPON_SPECS } from './weapons';
 
 export interface DerivedHeroStats {
   maxHp: number;
@@ -210,6 +211,15 @@ export function createNewRun(seed: number, activeChicken: Chicken | null): GameS
     unlockedSkills: [],
     equipment,
     inventory: [
+      generateEquipment(createRng(seed + 5), 1, 'starter-spear', {
+        slot: 'weapon',
+        forcedWeaponBase: 'Voltaic Spear',
+        forcedPrefix: 'Crackling',
+      }),
+      generateEquipment(createRng(seed + 9), 1, 'starter-cleaver', {
+        slot: 'weapon',
+        forcedWeaponBase: 'Basalt Cleaver',
+      }),
       generateConsumable(createRng(seed + 11), 1, 'starter-potion', 'health_potion'),
       generateConsumable(createRng(seed + 17), 1, 'starter-oil', 'oil_bomb'),
     ],
@@ -626,15 +636,21 @@ export function performPlayerMoveOrAttack(
 
   if (targetEnemy) {
     const derived = getDerivedStats(state.hero, activeChicken);
+    const wArch = getWeaponArchetype(state.hero.equipment.weapon);
+    const wEnchant = getWeaponEnchantment(state.hero.equipment.weapon);
+    const elemBonusDmg = Math.floor((derived.fireBonus + derived.frostBonus + derived.lightningBonus) * 0.5);
     pushVisual(state, {
       kind: 'slash',
       fromX: state.hero.x,
       fromY: state.hero.y,
       x: tx,
       y: ty,
-      color: '#f59e0b',
+      color: wEnchant.element ? wEnchant.glowCss : '#f59e0b',
+      element: wEnchant.element ?? 'physical',
+      actor: 'hero',
+      weaponArchetype: wArch,
     });
-    damageEnemy(state, targetEnemy, derived.atk, 'physical', activeChicken, rng, true);
+    damageEnemy(state, targetEnemy, derived.atk + elemBonusDmg, 'physical', activeChicken, rng, true);
     soundCue = 'hit';
   } else {
     if (state.companion && state.companion.hp > 0 && state.companion.x === tx && state.companion.y === ty) {
@@ -923,6 +939,58 @@ export function equipInventoryItem(
   return state;
 }
 
+export function cycleEquippedWeapon(prevState: GameState, activeChicken: Chicken | null): GameState {
+  const idx = prevState.hero.inventory.findIndex((i) => i.kind === 'equipment' && i.slot === 'weapon');
+  if (idx === -1) return prevState;
+  const state = cloneState(prevState);
+  state.visualEvents = [];
+  const nextWeapon = state.hero.inventory[idx];
+  const oldWeapon = state.hero.equipment.weapon;
+  state.hero.inventory.splice(idx, 1);
+  if (oldWeapon) {
+    state.hero.inventory.push(oldWeapon);
+  }
+  state.hero.equipment.weapon = nextWeapon;
+  syncCompanionStats(state, activeChicken);
+  const spec = WEAPON_SPECS[getWeaponArchetype(nextWeapon)];
+  pushLog(state, `Readied ${nextWeapon.name} (${spec.styleName}).`, 'loot');
+  return state;
+}
+
+export function performWeaponAttackOrFlourish(
+  prevState: GameState,
+  activeChicken: Chicken | null,
+  flock: Chicken[] = []
+): { outcome: TurnOutcome | null; state: GameState; swungAir: boolean } {
+  if (prevState.isDead) {
+    return { outcome: null, state: prevState, swungAir: false };
+  }
+  const fwd = FACING_DELTAS[prevState.hero.facing];
+  const tx = prevState.hero.x + fwd.dx;
+  const ty = prevState.hero.y + fwd.dy;
+  const targetEnemy = prevState.enemies.find((e) => e.hp > 0 && e.x === tx && e.y === ty);
+  if (targetEnemy) {
+    const outcome = performPlayerMoveOrAttack(prevState, fwd.dx, fwd.dy, activeChicken, flock);
+    return { outcome, state: outcome.state, swungAir: false };
+  }
+  const state = cloneState(prevState);
+  state.visualEvents = [];
+  const wArch = getWeaponArchetype(state.hero.equipment.weapon);
+  const wEnchant = getWeaponEnchantment(state.hero.equipment.weapon);
+  pushVisual(state, {
+    kind: 'slash',
+    fromX: state.hero.x,
+    fromY: state.hero.y,
+    x: tx,
+    y: ty,
+    color: wEnchant.element ? wEnchant.glowCss : '#e2e8f0',
+    element: wEnchant.element ?? 'physical',
+    actor: 'hero',
+    weaponArchetype: wArch,
+  });
+  return { outcome: null, state, swungAir: true };
+}
+
 export function salvageInventoryItem(
   prevState: GameState,
   itemId: string
@@ -1005,6 +1073,8 @@ function runCompanionTurn(
         y: target.y,
         color: activeChicken.visuals.primaryColor,
         element: elem,
+        actor: 'companion',
+        actorId: comp.chickenId,
       });
       damageEnemy(state, target, derived.companionAtk, elem, activeChicken, rng, true);
       if (comp.abilityCooldown <= 0) {
@@ -1091,6 +1161,19 @@ function runEnemyTurns(
     if (enemy.telegraph) {
       const tel = enemy.telegraph;
       enemy.telegraph = null;
+
+      const focusPt = tel.tiles[0] ?? { x: state.hero.x, y: state.hero.y };
+      pushVisual(state, {
+        kind: 'slash',
+        fromX: enemy.x,
+        fromY: enemy.y,
+        x: focusPt.x,
+        y: focusPt.y,
+        color: tel.element === 'fire' ? '#ef5b25' : tel.element === 'lightning' ? '#facc15' : '#ef4444',
+        element: tel.element,
+        actor: 'enemy',
+        actorId: enemy.id,
+      });
 
       for (const pt of tel.tiles) {
         pushVisual(state, { kind: 'burst', x: pt.x, y: pt.y, color: tel.element === 'fire' ? '#ef5b25' : '#facc15', element: tel.element });
@@ -1246,11 +1329,29 @@ function runEnemyTurns(
 
     if (adjHero && concurrentAttackers < maxConcurrentAttackers) {
       concurrentAttackers += 1;
-      pushVisual(state, { kind: 'slash', fromX: enemy.x, fromY: enemy.y, x: state.hero.x, y: state.hero.y, color: '#ef4444' });
+      pushVisual(state, {
+        kind: 'slash',
+        fromX: enemy.x,
+        fromY: enemy.y,
+        x: state.hero.x,
+        y: state.hero.y,
+        color: '#ef4444',
+        actor: 'enemy',
+        actorId: enemy.id,
+      });
       damageHero(state, enemy.atk, 'physical', enemy.name, activeChicken, rng);
     } else if (adjComp && concurrentAttackers < maxConcurrentAttackers) {
       concurrentAttackers += 1;
-      pushVisual(state, { kind: 'slash', fromX: enemy.x, fromY: enemy.y, x: state.companion!.x, y: state.companion!.y, color: '#fb7185' });
+      pushVisual(state, {
+        kind: 'slash',
+        fromX: enemy.x,
+        fromY: enemy.y,
+        x: state.companion!.x,
+        y: state.companion!.y,
+        color: '#fb7185',
+        actor: 'enemy',
+        actorId: enemy.id,
+      });
       damageCompanion(state, Math.round(enemy.atk * 0.8), 'physical', enemy.name, activeChicken);
     } else if (!adjHero) {
       const step = stepTowards(state, enemy, state.hero, occupied);

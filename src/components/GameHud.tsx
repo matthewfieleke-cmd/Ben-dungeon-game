@@ -3,7 +3,9 @@ import { Chicken, CoopResources, GameState, Point, SpellId } from '../game/types
 import { SPELL_DEFINITIONS } from '../game/skills';
 import { isAtDnaShrine } from '../game/engine';
 import { FACING_DELTAS, RelativeMoveDir } from '../game/firstPerson';
+import { getWeaponArchetype, WEAPON_SPECS } from '../game/weapons';
 import { ChickenAvatar } from './ChickenAvatar';
+import { WeaponIcon } from './WeaponIcon';
 
 interface GameHudProps {
   gameState: GameState;
@@ -15,6 +17,8 @@ interface GameHudProps {
   onToggleHudCollapse: () => void;
   onRelativeMove: (dir: RelativeMoveDir) => void;
   onTurnStep: (deltaSteps: number) => void;
+  onWeaponAttack: () => void;
+  onCycleWeapon: () => void;
   onSelectSpell: (spell: SpellId | null) => void;
   onWait: () => void;
   onInteractTile: () => void;
@@ -54,6 +58,8 @@ export const GameHud: React.FC<GameHudProps> = ({
   onToggleHudCollapse,
   onRelativeMove,
   onTurnStep,
+  onWeaponAttack,
+  onCycleWeapon,
   onSelectSpell,
   onWait,
   onInteractTile,
@@ -64,6 +70,12 @@ export const GameHud: React.FC<GameHudProps> = ({
   onPause,
 }) => {
   const { hero, companion } = gameState;
+  const equippedWeapon = hero.equipment.weapon;
+  const activeWeaponArch = getWeaponArchetype(equippedWeapon);
+  const activeWeaponSpec = WEAPON_SPECS[activeWeaponArch];
+  const spareWeaponCount = hero.inventory.filter(
+    (item) => item.kind === 'equipment' && item.slot === 'weapon'
+  ).length;
   const hpPct = Math.max(0, Math.min(100, (hero.hp / Math.max(1, hero.maxHp)) * 100));
   const mpPct = Math.max(0, Math.min(100, (hero.mp / Math.max(1, hero.maxMp)) * 100));
   const xpPct = Math.max(0, Math.min(100, (hero.xp / Math.max(1, hero.xpToNext)) * 100));
@@ -395,6 +407,37 @@ export const GameHud: React.FC<GameHudProps> = ({
               </div>
             </div>
           )}
+
+          {/* Equipped 3D Weapon & Quick-Swap Strip */}
+          <div className="mt-2 pt-2 border-t border-[#e2d6c2]/12 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <div className="w-8 h-8 rounded-sm bg-[#0f1218] border border-[#e2d6c2]/14 flex items-center justify-center shrink-0">
+                <WeaponIcon item={equippedWeapon} size={24} />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-semibold text-[#f0eae0] truncate">
+                  {equippedWeapon ? equippedWeapon.name : 'Unarmed Gauntlet'}
+                </div>
+                <div className="text-[10.5px] text-[#e59a38] truncate">
+                  {activeWeaponSpec.styleName}
+                </div>
+              </div>
+            </div>
+            {spareWeaponCount > 0 && (
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onCycleWeapon();
+                }}
+                aria-label="Swap Equipped Weapon [X]"
+                className="px-2 py-1.5 rounded-sm bg-[#1b1f28] hover:bg-[#262c39] border border-[#e2d6c2]/18 text-[11px] font-medium text-[#fde68a] cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+              >
+                Swap [X]
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Top-Right Compact Utility Control Buttons */}
@@ -664,7 +707,15 @@ export const GameHud: React.FC<GameHudProps> = ({
               </svg>
             </button>
 
-            <div />
+            <button
+              type="button"
+              onClick={onWeaponAttack}
+              aria-label="Strike with Weapon"
+              className="w-11 h-11 rounded-md bg-[#281d17] active:bg-[#e59a38] active:text-[#111318] border border-[#e59a38]/45 flex flex-col items-center justify-center text-[#fde68a]"
+            >
+              <WeaponIcon item={equippedWeapon} size={18} />
+              <span className="text-[8px] font-bold leading-none mt-0.5">STRIKE</span>
+            </button>
             <button
               type="button"
               onClick={() => onRelativeMove('backward')}
@@ -675,14 +726,25 @@ export const GameHud: React.FC<GameHudProps> = ({
                 <path d="M6 9l6 6 6-6" />
               </svg>
             </button>
-            <div />
+            <button
+              type="button"
+              disabled={spareWeaponCount === 0}
+              onClick={onCycleWeapon}
+              aria-label="Swap Weapon"
+              className="w-11 h-11 rounded-md bg-[#181c24] active:bg-[#2a3140] disabled:opacity-40 border border-[#e2d6c2]/20 flex flex-col items-center justify-center text-[#cbd5e1]"
+            >
+              <svg viewBox="0 0 24 24" className="w-4 h-4 text-[#e59a38]" fill="none" stroke="currentColor" strokeWidth="2.2">
+                <path d="M7 16V4m0 0L3 8m4-4l4 4M17 8v12m0 0l4-4m-4 4l-4-4" />
+              </svg>
+              <span className="text-[8px] font-semibold leading-none mt-0.5">SWAP</span>
+            </button>
           </div>
         </div>
       </div>
 
       {/* ================= DESKTOP UNIFIED COLLAPSIBLE BOTTOM CONTROL DOCK (md:) ================= */}
       <div className="relative z-10 hidden md:flex flex-col items-center w-full">
-        <div className="pointer-events-auto flex flex-col items-center w-full max-w-[min(1040px,95vw)]">
+        <div className="pointer-events-auto flex flex-col items-center w-full max-w-[min(1140px,96vw)]">
           {/* Collapse / Expand Cinema Toggle Tab */}
           <button
             type="button"
@@ -710,7 +772,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                   <span className="text-[#d6cfc2] truncate">{hoveredTarget.label}</span>
                 ) : (
                   <span className="text-[#9a958b] truncate">
-                    WASD Move &amp; Strafe · Q/E or Drag Look · Click 3D tiles/foes · F Shrine/Stairs
+                    WASD Move &amp; Strafe · Q/E or Drag Look · V Strike · X Swap Weapon · Click 3D tiles/foes · F Shrine/Stairs
                   </span>
                 )}
                 <span className="text-[11px] font-mono-tabular text-[#9a958b] whitespace-nowrap shrink-0">
@@ -750,6 +812,22 @@ export const GameHud: React.FC<GameHudProps> = ({
                     <div className="text-[10px] font-mono-tabular text-[#9a958b]">Turn R</div>
                   </button>
 
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      onWeaponAttack();
+                    }}
+                    aria-label={`Strike with ${equippedWeapon?.name ?? 'Weapon'} [V]`}
+                    className="px-2.5 py-2 rounded-sm bg-[#251c16] hover:bg-[#33261d] border border-[#e59a38]/40 text-xs text-[#fde68a] cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    <div className="font-semibold">[V] Strike</div>
+                    <div className="text-[10px] font-mono-tabular text-[#e59a38] truncate max-w-[92px]">
+                      {equippedWeapon ? equippedWeapon.name.split(' ').slice(-1)[0] : 'Melee'}
+                    </div>
+                  </button>
+
                   <div className="w-px h-9 bg-[#e2d6c2]/14 mx-0.5" />
 
                   {/* Elemental Spells */}
@@ -772,7 +850,7 @@ export const GameHud: React.FC<GameHudProps> = ({
                           onSelectSpell(isSelected ? null : spellId);
                         }}
                         aria-label={`${def.name} [${def.key}] (${def.manaCost} Mana)`}
-                        className={`relative px-2.5 py-2 rounded-sm border text-left transition-colors min-w-[106px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                        className={`relative px-2 py-1.5 rounded-sm border text-left transition-colors min-w-[92px] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                           isSelected
                             ? 'bg-[#2a2318] border-[#e59a38] text-[#fef3c7]'
                             : 'bg-[#1b1f28] hover:bg-[#252a36] border-[#e2d6c2]/14 text-[#f0eae0]'

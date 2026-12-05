@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { CardinalFacing, Chicken, Enemy, GameState, Point, SurfaceType } from '../game/types';
+import { CardinalFacing, Chicken, GameState, Point, SurfaceType } from '../game/types';
 import { SPELL_DEFINITIONS } from '../game/skills';
 import {
   EYE_HEIGHT,
@@ -25,6 +25,13 @@ import {
   createWallSconce3DModel,
   Enemy3DHandle,
 } from '../game/models3d';
+import {
+  getWeaponArchetype,
+  getWeaponEnchantment,
+  sampleWeaponAttackPose,
+  WEAPON_SPECS,
+  WeaponArchetype,
+} from '../game/weapons';
 
 interface DungeonCanvasProps {
   gameState: GameState;
@@ -46,8 +53,9 @@ const _projVec = new THREE.Vector3();
 const _rayOrigin = new THREE.Vector2();
 const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const _hitPoint = new THREE.Vector3();
+const _upAxis = new THREE.Vector3(0, 1, 0);
 
-const MAX_PARTICLES = 128;
+const MAX_PARTICLES = 140;
 const MAX_FLOATING_LABELS = 10;
 
 interface PooledParticle {
@@ -103,14 +111,14 @@ const SURFACE_STYLES: Record<
   Exclude<SurfaceType, 'none'>,
   { color: number; emissive: number; emissiveIntensity: number; roughness: number; opacity: number; y: number }
 > = {
-  water: { color: 0x1d6fa5, emissive: 0x0c4a6e, emissiveIntensity: 0.35, roughness: 0.08, opacity: 0.86, y: 0.024 },
-  electrified_water: { color: 0x38bdf8, emissive: 0xfacc15, emissiveIntensity: 1.15, roughness: 0.06, opacity: 0.92, y: 0.026 },
-  oil: { color: 0x161118, emissive: 0x451a03, emissiveIntensity: 0.22, roughness: 0.05, opacity: 0.94, y: 0.022 },
-  fire: { color: 0x991b1b, emissive: 0xdc2626, emissiveIntensity: 0.72, roughness: 0.55, opacity: 0.88, y: 0.028 },
-  ice: { color: 0xbae6fd, emissive: 0x38bdf8, emissiveIntensity: 0.4, roughness: 0.1, opacity: 0.85, y: 0.025 },
-  toxic_gas: { color: 0x4ade80, emissive: 0x16a34a, emissiveIntensity: 0.75, roughness: 0.8, opacity: 0.52, y: 0.16 },
-  steam: { color: 0xe2e8f0, emissive: 0x94a3b8, emissiveIntensity: 0.35, roughness: 0.9, opacity: 0.45, y: 0.22 },
-  bramble: { color: 0x4d7c0f, emissive: 0x1a2e05, emissiveIntensity: 0.25, roughness: 0.85, opacity: 0.92, y: 0.03 },
+  water: { color: 0x165e8d, emissive: 0x08334e, emissiveIntensity: 0.25, roughness: 0.04, opacity: 0.88, y: 0.024 },
+  electrified_water: { color: 0x38bdf8, emissive: 0xfacc15, emissiveIntensity: 0.95, roughness: 0.04, opacity: 0.92, y: 0.026 },
+  oil: { color: 0x120e16, emissive: 0x2e1505, emissiveIntensity: 0.18, roughness: 0.03, opacity: 0.96, y: 0.022 },
+  fire: { color: 0x7f1d1d, emissive: 0xdc2626, emissiveIntensity: 0.72, roughness: 0.52, opacity: 0.88, y: 0.028 },
+  ice: { color: 0xbae6fd, emissive: 0x0284c7, emissiveIntensity: 0.32, roughness: 0.06, opacity: 0.88, y: 0.025 },
+  toxic_gas: { color: 0x4ade80, emissive: 0x15803d, emissiveIntensity: 0.65, roughness: 0.82, opacity: 0.5, y: 0.16 },
+  steam: { color: 0xe2e8f0, emissive: 0x64748b, emissiveIntensity: 0.3, roughness: 0.9, opacity: 0.44, y: 0.22 },
+  bramble: { color: 0x3f6212, emissive: 0x1a2e05, emissiveIntensity: 0.22, roughness: 0.85, opacity: 0.94, y: 0.03 },
 };
 
 function detectSoftwareGl(): boolean {
@@ -151,17 +159,20 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
   pausedRef.current = paused;
   callbacksRef.current = { onTileClick, onSyncFacing, onHoverTile };
 
-  // Mutable animation & camera refs decoupled from React reconciliation
   const camAnimRef = useRef({
     wx: gameState.hero.x * TILE_WORLD_SIZE,
     wz: gameState.hero.y * TILE_WORLD_SIZE,
     yaw: facingToYaw(gameState.hero.facing),
     targetYaw: facingToYaw(gameState.hero.facing),
-    pitch: -0.05,
-    targetPitch: -0.05,
+    pitch: -0.04,
+    targetPitch: -0.04,
     bobPhase: 0,
     trauma: 0,
     swordSwingAt: -10,
+    swingArchetype: getWeaponArchetype(gameState.hero.equipment.weapon) as WeaponArchetype,
+    swingColor: 0xe2e8f0,
+    weaponEquipAt: -10,
+    lastWeaponSignature: gameState.hero.equipment.weapon?.id ?? 'none',
     spellCastAt: -10,
     spellColor: 0xef5b25,
     floorTag: `${gameState.seed}-${gameState.floor}`,
@@ -172,7 +183,6 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
   const hoverTileRef = useRef<Point | null>(null);
   const wakeLoopRef = useRef<(() => void) | null>(null);
 
-  // Sync floor resets & ingest turn visual events into 3D shakes, swings, projectiles, and labels
   const syncEventsRef = useRef<((gs: GameState) => void) | null>(null);
   useEffect(() => {
     syncEventsRef.current?.(gameState);
@@ -190,7 +200,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.16;
+    renderer.toneMappingExposure = 1.15;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -205,34 +215,30 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x090b10);
-    scene.fog = new THREE.FogExp2(0x090b10, 0.036);
+    scene.background = new THREE.Color(0x080a0f);
+    scene.fog = new THREE.FogExp2(0x080a0f, 0.034);
 
-    // Mandatory studio PBR environment reflection map on all devices
+    // Mandatory Studio PBR Environment Map on all devices (ensures Damascus steel, gold & obsidian gleam authentically)
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envTarget.texture;
-    scene.environmentIntensity = 0.46;
+    scene.environmentIntensity = 0.56;
     pmremGenerator.dispose();
 
     const camera = new THREE.PerspectiveCamera(
-      70,
+      68,
       (container.clientWidth || window.innerWidth) / Math.max(1, container.clientHeight || window.innerHeight),
-      0.12,
+      0.1,
       58
     );
     camera.rotation.order = 'YXZ';
     scene.add(camera);
 
-    // First-person weapon & spell catalyst viewmodel rig attached to camera
-    const fpRig = createFirstPersonRig();
-    camera.add(fpRig.root);
-
-    // Warm/Cool Studio + Dungeon Torch Lighting Rig
-    const hemiLight = new THREE.HemisphereLight(0x6482fc, 0x1e1828, 0.92);
+    // Warm/Cool Studio + Dungeon Torch PBR Lighting Rig
+    const hemiLight = new THREE.HemisphereLight(0x6d8cff, 0x1b1622, 0.94);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xffb86b, 0.78);
+    const keyLight = new THREE.DirectionalLight(0xffbe76, 0.84);
     keyLight.position.set(12, 18, 10);
     if (!isSoftwareGl) {
       keyLight.castShadow = true;
@@ -245,62 +251,116 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
       keyLight.shadow.camera.top = d;
       keyLight.shadow.camera.bottom = -d;
       keyLight.shadow.bias = -0.0005;
+      keyLight.shadow.normalBias = 0.02;
     }
     scene.add(keyLight);
     scene.add(keyLight.target);
 
-    // Warm personal torch carried by the hero
-    const heroTorch = new THREE.PointLight(0xffa94d, 5.4, 26, 1.32);
+    const heroTorch = new THREE.PointLight(0xffaa52, 5.6, 27, 1.3);
     camera.add(heroTorch);
-    heroTorch.position.set(0.15, 0.1, -0.2);
+    heroTorch.position.set(0.18, 0.14, -0.18);
 
-    // 4 Pooled dynamic point lights assigned to nearest visible sconces / DNA shrine / fires
     const accentLights: THREE.PointLight[] = [];
     for (let i = 0; i < 4; i++) {
-      const pl = new THREE.PointLight(0xf97316, 0, 11, 1.6);
+      const pl = new THREE.PointLight(0xf97316, 0, 11.5, 1.55);
       scene.add(pl);
       accentLights.push(pl);
     }
 
-    const textures = createDungeonTextures(renderer);
+    // Shared PBR Dungeon Architecture Materials (bound to 8K photorealistic maps upon decode)
+    let wallMatRef: THREE.MeshStandardMaterial | null = null;
+    let floorMatRef: THREE.MeshStandardMaterial | null = null;
+    let ceilingMatRef: THREE.MeshStandardMaterial | null = null;
+    let pillarMatRef: THREE.MeshStandardMaterial | null = null;
+    let beamMatRef: THREE.MeshStandardMaterial | null = null;
 
-    // Shared materials for instanced dungeon architecture
+    const textures = createDungeonTextures(renderer, (slot, loadedTex) => {
+      if (slot === 'wall') {
+        if (wallMatRef) {
+          wallMatRef.map = loadedTex;
+          wallMatRef.needsUpdate = true;
+        }
+        if (pillarMatRef) {
+          pillarMatRef.map = loadedTex;
+          pillarMatRef.needsUpdate = true;
+        }
+      } else if (slot === 'floor' && floorMatRef) {
+        floorMatRef.map = loadedTex;
+        floorMatRef.needsUpdate = true;
+      } else if (slot === 'ceiling') {
+        if (ceilingMatRef) {
+          ceilingMatRef.map = loadedTex;
+          ceilingMatRef.needsUpdate = true;
+        }
+        if (beamMatRef) {
+          beamMatRef.map = loadedTex;
+          beamMatRef.needsUpdate = true;
+        }
+      }
+      wakeLoopRef.current?.();
+    });
+
     const wallMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: textures.wallColor,
       bumpMap: textures.wallBump,
-      bumpScale: 0.09,
-      roughness: 0.84,
+      bumpScale: 0.085,
+      roughnessMap: textures.wallRoughness,
+      roughness: 0.86,
       metalness: 0.08,
     });
     const floorMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: textures.floorColor,
       bumpMap: textures.floorBump,
-      bumpScale: 0.06,
-      roughness: 0.82,
-      metalness: 0.08,
+      bumpScale: 0.055,
+      roughnessMap: textures.floorRoughness,
+      roughness: 0.78,
+      metalness: 0.1,
     });
     const ceilingMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: textures.ceilingColor,
-      roughness: 0.92,
-      metalness: 0.05,
+      bumpMap: textures.wallBump,
+      bumpScale: 0.045,
+      roughness: 0.9,
+      metalness: 0.06,
     });
     const pillarMat = new THREE.MeshStandardMaterial({
-      color: 0x454f63,
+      color: 0x7c7a76,
+      map: textures.wallColor,
       bumpMap: textures.wallBump,
       bumpScale: 0.06,
-      roughness: 0.62,
-      metalness: 0.22,
+      roughnessMap: textures.wallRoughness,
+      roughness: 0.76,
+      metalness: 0.12,
     });
+    const beamMat = new THREE.MeshStandardMaterial({
+      color: 0x726d66,
+      map: textures.ceilingColor,
+      bumpMap: textures.wallBump,
+      bumpScale: 0.05,
+      roughnessMap: textures.wallRoughness,
+      roughness: 0.84,
+      metalness: 0.1,
+    });
+    wallMatRef = wallMat;
+    floorMatRef = floorMat;
+    ceilingMatRef = ceilingMat;
+    pillarMatRef = pillarMat;
+    beamMatRef = beamMat;
+
+    // First-person weapon & spell catalyst viewmodel rig attached to camera
+    const fpRig = createFirstPersonRig(textures, isSoftwareGl);
+    fpRig.setWeapon(stateRef.current.hero.equipment.weapon);
+    camera.add(fpRig.root);
 
     const wallGeo = new THREE.BoxGeometry(TILE_WORLD_SIZE, WALL_HEIGHT, TILE_WORLD_SIZE);
     const floorGeo = new THREE.PlaneGeometry(TILE_WORLD_SIZE, TILE_WORLD_SIZE);
     floorGeo.rotateX(-Math.PI / 2);
     const ceilingGeo = new THREE.PlaneGeometry(TILE_WORLD_SIZE, TILE_WORLD_SIZE);
     ceilingGeo.rotateX(Math.PI / 2);
-    const pillarGeo = new THREE.BoxGeometry(0.42, WALL_HEIGHT, 0.42);
+    const pillarGeo = new THREE.CylinderGeometry(0.24, 0.28, WALL_HEIGHT, 14);
     const beamGeo = new THREE.BoxGeometry(TILE_WORLD_SIZE, 0.24, 0.34);
 
     const architectureGroup = new THREE.Group();
@@ -315,15 +375,14 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
     const actorsGroup = new THREE.Group();
     scene.add(actorsGroup);
 
-    // Hover & Targeting Highlights (disjoint Y offsets so zero Z-fighting)
-    const hoverRingGeo = new THREE.RingGeometry(0.95, 1.15, 4);
+    // Hover & Targeting Highlights
+    const hoverRingGeo = new THREE.RingGeometry(0.96, 1.14, 32);
     hoverRingGeo.rotateX(-Math.PI / 2);
-    hoverRingGeo.rotateY(Math.PI / 4);
     const hoverRingMat = new THREE.MeshBasicMaterial({
       color: 0xfde68a,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.62,
       depthWrite: false,
     });
     const hoverRing = new THREE.Mesh(hoverRingGeo, hoverRingMat);
@@ -331,7 +390,6 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
     hoverRing.visible = false;
     scene.add(hoverRing);
 
-    // Instanced Enemy Telegraph Hazard Frames (up to 48 tiles)
     const telegraphGeo = new THREE.PlaneGeometry(TILE_WORLD_SIZE * 0.88, TILE_WORLD_SIZE * 0.88);
     telegraphGeo.rotateX(-Math.PI / 2);
     const telegraphMat = new THREE.MeshBasicMaterial({
@@ -345,7 +403,6 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
     telegraphInst.count = 0;
     scene.add(telegraphInst);
 
-    // Instanced Spell Range Tiles (up to 160 tiles)
     const rangeGeo = new THREE.PlaneGeometry(TILE_WORLD_SIZE * 0.82, TILE_WORLD_SIZE * 0.82);
     rangeGeo.rotateX(-Math.PI / 2);
     const rangeMat = new THREE.MeshBasicMaterial({
@@ -359,8 +416,8 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
     rangeInst.count = 0;
     scene.add(rangeInst);
 
-    // Pooled 3D Particle InstancedMesh (Zero GC)
-    const particleGeo = new THREE.BoxGeometry(1, 1, 1);
+    // Pooled 3D Spark / Ember Particle InstancedMesh (Zero GC)
+    const particleGeo = new THREE.OctahedronGeometry(0.65, 0);
     const particleMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     const particleInst = new THREE.InstancedMesh(particleGeo, particleMat, MAX_PARTICLES);
     particleInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -390,29 +447,29 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         const p = particlePool[particleCursor];
         particleCursor = (particleCursor + 1) % MAX_PARTICLES;
         const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.5;
-        const spd = (2.2 + Math.random() * 3.4) * speedScale;
+        const spd = (2.2 + Math.random() * 3.6) * speedScale;
         p.active = true;
-        p.x = wx + (Math.random() - 0.5) * 0.3;
-        p.y = wy + (Math.random() - 0.5) * 0.3;
-        p.z = wz + (Math.random() - 0.5) * 0.3;
+        p.x = wx + (Math.random() - 0.5) * 0.28;
+        p.y = wy + (Math.random() - 0.5) * 0.28;
+        p.z = wz + (Math.random() - 0.5) * 0.28;
         p.vx = Math.cos(ang) * spd;
-        p.vy = 1.6 + Math.random() * 2.8;
+        p.vy = 1.6 + Math.random() * 2.9;
         p.vz = Math.sin(ang) * spd;
-        p.size = 0.08 + Math.random() * 0.08;
+        p.size = 0.065 + Math.random() * 0.075;
         p.r = i % 3 === 0 ? 1 : _color.r;
-        p.g = i % 3 === 0 ? 0.94 : _color.g;
-        p.b = i % 3 === 0 ? 0.55 : _color.b;
+        p.g = i % 3 === 0 ? 0.95 : _color.g;
+        p.b = i % 3 === 0 ? 0.6 : _color.b;
         p.age = 0;
-        p.life = 0.32 + Math.random() * 0.28;
+        p.life = 0.3 + Math.random() * 0.28;
       }
     };
 
-    // Pooled 3D Spell Projectiles (up to 4 simultaneous)
+    // Pooled 3D Spell Projectiles
     const projMeshes: THREE.Mesh[] = [];
     const projectiles: Projectile3D[] = [];
     for (let i = 0; i < 4; i++) {
       const m = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.18, 0),
+        new THREE.IcosahedronGeometry(0.17, 1),
         new THREE.MeshBasicMaterial({ color: 0xff7b38 })
       );
       m.visible = false;
@@ -428,11 +485,10 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         toZ: 0,
         color: 0xff7b38,
         bornAt: 0,
-        duration: 0.22,
+        duration: 0.24,
       });
     }
 
-    // Pooled Floating World-to-Screen Combat Numbers
     const floatingLabels: FloatingLabelData[] = Array.from({ length: MAX_FLOATING_LABELS }, () => ({
       active: false,
       wx: 0,
@@ -446,7 +502,6 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
     }));
     let labelCursor = 0;
 
-    // Architecture & Dynamic Scene Caches
     let floorInstMesh: THREE.InstancedMesh | null = null;
     let wallInstMesh: THREE.InstancedMesh | null = null;
     let floorTileCoords: Point[] = [];
@@ -455,7 +510,6 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
     let shrineHandle: { group: THREE.Group; helixGroup: THREE.Group; gx: number; gy: number } | null = null;
     let stairsGroup: { group: THREE.Group; gx: number; gy: number } | null = null;
 
-    // Dedicated lightweight raycast targets (never scene.children recursively!)
     const raycastTargets: THREE.Object3D[] = [];
     const pickFloorPlane = new THREE.Mesh(
       new THREE.PlaneGeometry(400, 400).rotateX(-Math.PI / 2),
@@ -464,10 +518,18 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
     pickFloorPlane.userData = { kind: 'ground' };
     scene.add(pickFloorPlane);
 
-    // Dynamic Actor Caches
     const enemyMap = new Map<
       string,
-      { handle: Enemy3DHandle; wx: number; wz: number; hitbox: THREE.Mesh; lastHp: number }
+      {
+        handle: Enemy3DHandle;
+        wx: number;
+        wz: number;
+        hitbox: THREE.Mesh;
+        lastHp: number;
+        attackAt: number;
+        attackTargetWx: number;
+        attackTargetWz: number;
+      }
     >();
     const dyingGhosts: DyingEnemyGhost[] = [];
     const lootMap = new Map<string, { group: THREE.Group; gx: number; gy: number }>();
@@ -476,25 +538,35 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
       handle: Chicken3DHandle;
       wx: number;
       wz: number;
+      attackAt: number;
+      attackTargetWx: number;
+      attackTargetWz: number;
     } | null = null;
 
-    // Dynamic Elemental Surface Meshes
-    const surfacePlaneGeo = new THREE.PlaneGeometry(TILE_WORLD_SIZE * 0.92, TILE_WORLD_SIZE * 0.92);
+    // Realistic PBR Elemental Surface Materials (Iridescent Oil, Specular Ripple Water, Crystalline Ice)
+    const surfacePlaneGeo = new THREE.PlaneGeometry(TILE_WORLD_SIZE * 0.94, TILE_WORLD_SIZE * 0.94);
     surfacePlaneGeo.rotateX(-Math.PI / 2);
-    const fireTongueGeo = new THREE.ConeGeometry(0.19, 0.56, 5);
-    const fireCoreGeo = new THREE.ConeGeometry(0.1, 0.32, 4);
-    const surfaceMaterials: Record<Exclude<SurfaceType, 'none'>, THREE.MeshStandardMaterial> = {} as Record<
+    const fireTongueGeo = new THREE.ConeGeometry(0.19, 0.58, 12);
+    const fireCoreGeo = new THREE.ConeGeometry(0.1, 0.34, 10);
+    const surfaceMaterials: Record<Exclude<SurfaceType, 'none'>, THREE.MeshPhysicalMaterial> = {} as Record<
       Exclude<SurfaceType, 'none'>,
-      THREE.MeshStandardMaterial
+      THREE.MeshPhysicalMaterial
     >;
     for (const key of Object.keys(SURFACE_STYLES) as Array<Exclude<SurfaceType, 'none'>>) {
       const st = SURFACE_STYLES[key];
-      surfaceMaterials[key] = new THREE.MeshStandardMaterial({
+      const isLiquid = key === 'water' || key === 'electrified_water' || key === 'oil';
+      const bumpTex = isLiquid ? textures.waterBump : key === 'ice' ? textures.floorBump : null;
+      surfaceMaterials[key] = new THREE.MeshPhysicalMaterial({
         color: st.color,
         emissive: st.emissive,
         emissiveIntensity: st.emissiveIntensity,
+        ...(bumpTex ? { bumpMap: bumpTex, bumpScale: isLiquid ? 0.024 : 0.02 } : {}),
         roughness: st.roughness,
-        metalness: key === 'water' || key === 'oil' || key === 'ice' ? 0.35 : 0.05,
+        metalness: key === 'oil' ? 0.55 : isLiquid || key === 'ice' ? 0.32 : 0.05,
+        clearcoat: isLiquid || key === 'ice' ? 1.0 : 0,
+        clearcoatRoughness: 0.05,
+        iridescence: key === 'oil' ? 0.92 : 0,
+        iridescenceIOR: 1.45,
         transparent: true,
         opacity: st.opacity,
         depthWrite: false,
@@ -507,16 +579,15 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
       depthWrite: false,
     });
     const fireCoreMat = new THREE.MeshBasicMaterial({
-      color: 0xfbbf24,
+      color: 0xfef08a,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.94,
       depthWrite: false,
     });
     let lastSurfaceSignature = '';
     const fireFlames: THREE.Object3D[] = [];
 
     const rebuildFloorArchitecture = (gs: GameState) => {
-      // Clear previous floor architecture & props
       while (architectureGroup.children.length > 0) {
         const child = architectureGroup.children[0] as THREE.Mesh;
         architectureGroup.remove(child);
@@ -537,7 +608,6 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         for (let x = 0; x < gs.width; x++) {
           const t = gs.tiles[y][x];
           if (t.terrain === 'wall') {
-            // Only instantiate walls adjacent to at least 1 non-wall tile to keep instance count lean
             let touchesOpen = false;
             for (let dy = -1; dy <= 1 && !touchesOpen; dy++) {
               for (let dx = -1; dx <= 1 && !touchesOpen; dx++) {
@@ -550,7 +620,6 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
             floorTileCoords.push({ x, y });
             const { wx, wz } = gridToWorld(x, y);
 
-            // Place corner architectural stone pillars where walls meet open floor
             const nWall = gs.tiles[y - 1]?.[x]?.terrain === 'wall';
             const sWall = gs.tiles[y + 1]?.[x]?.terrain === 'wall';
             const wWall = gs.tiles[y]?.[x - 1]?.terrain === 'wall';
@@ -565,7 +634,6 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
               beamPositions.push({ x: wx, z: wz, rotY: x % 2 === 0 ? 0 : Math.PI / 2 });
             }
 
-            // Deterministic 3D Wall Torch Sconces flush against north/south/east/west walls
             if ((x * 7 + y * 13) % 8 === 0) {
               let sRot: number | null = null;
               let sx = wx;
@@ -585,7 +653,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
                 sRot = -Math.PI / 2;
               }
               if (sRot !== null) {
-                const sconce = createWallSconce3DModel();
+                const sconce = createWallSconce3DModel(textures);
                 sconce.position.set(sx, 1.88, sz);
                 sconce.rotation.y = sRot;
                 propsGroup.add(sconce);
@@ -594,10 +662,10 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
             }
 
             if (t.terrain === 'shrine') {
-              const built = createShrine3DModel(textures.contactShadow);
+              const built = createShrine3DModel(textures);
               built.group.position.set(wx, 0, wz);
               const hitbox = new THREE.Mesh(
-                new THREE.CylinderGeometry(0.95, 0.95, 2.5, 8),
+                new THREE.CylinderGeometry(0.95, 0.95, 2.5, 10),
                 new THREE.MeshBasicMaterial({ visible: false })
               );
               hitbox.position.y = 1.25;
@@ -606,7 +674,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
               propsGroup.add(built.group);
               shrineHandle = { group: built.group, helixGroup: built.helixGroup, gx: x, gy: y };
             } else if (t.terrain === 'stairs') {
-              const stGroup = createStairs3DModel();
+              const stGroup = createStairs3DModel(textures);
               stGroup.position.set(wx, 0, wz);
               const hitbox = new THREE.Mesh(
                 new THREE.BoxGeometry(2.2, 0.7, 2.2),
@@ -622,7 +690,6 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         }
       }
 
-      // Floor InstancedMesh
       floorInstMesh = new THREE.InstancedMesh(floorGeo, floorMat, Math.max(1, floorTileCoords.length));
       floorInstMesh.receiveShadow = !isSoftwareGl;
       const ceilInstMesh = new THREE.InstancedMesh(ceilingGeo, ceilingMat, Math.max(1, floorTileCoords.length));
@@ -646,7 +713,6 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
       ceilInstMesh.instanceMatrix.needsUpdate = true;
       ceilInstMesh.computeBoundingSphere();
 
-      // Wall InstancedMesh
       wallInstMesh = new THREE.InstancedMesh(wallGeo, wallMat, Math.max(1, wallTileCoords.length));
       wallInstMesh.castShadow = !isSoftwareGl;
       wallInstMesh.receiveShadow = !isSoftwareGl;
@@ -678,10 +744,10 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
       }
 
       if (beamPositions.length > 0) {
-        const bInst = new THREE.InstancedMesh(beamGeo, pillarMat, beamPositions.length);
+        const bInst = new THREE.InstancedMesh(beamGeo, beamMat, beamPositions.length);
         beamPositions.forEach((b, i) => {
           _pos.set(b.x, WALL_HEIGHT - 0.12, b.z);
-          _quat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), b.rotY);
+          _quat.setFromAxisAngle(_upAxis, b.rotY);
           _mat4.compose(_pos, _quat, _scale);
           bInst.setMatrixAt(i, _mat4);
         });
@@ -694,7 +760,6 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
     };
 
     const syncDynamicSurfaces = (gs: GameState) => {
-      // Build compact signature of active surfaces so we only rebuild meshes when surfaces change
       let sig = '';
       for (let i = 0; i < floorTileCoords.length; i++) {
         const pt = floorTileCoords[i];
@@ -724,7 +789,11 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         surfacesGroup.add(slab);
 
         if (t.surface === 'fire' && t.visible) {
-          for (const [ox, oz] of [[-0.48, -0.36], [0.44, 0.34], [0.02, -0.04]]) {
+          for (const [ox, oz] of [
+            [-0.48, -0.36],
+            [0.44, 0.34],
+            [0.02, -0.04],
+          ]) {
             const flameGroup = new THREE.Group();
             const outer = new THREE.Mesh(fireTongueGeo, fireTongueMat);
             outer.position.y = 0.28;
@@ -785,8 +854,8 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         anim.wz = startWorld.wz;
         anim.yaw = facingToYaw(gs.hero.facing);
         anim.targetYaw = anim.yaw;
-        anim.pitch = -0.05;
-        anim.targetPitch = -0.05;
+        anim.pitch = -0.04;
+        anim.targetPitch = -0.04;
         for (const [, entry] of enemyMap) actorsGroup.remove(entry.handle.group);
         enemyMap.clear();
         for (const [, l] of lootMap) propsGroup.remove(l.group);
@@ -794,16 +863,28 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         seenEventsRef.current.clear();
       }
 
+      // Dynamically update First-Person Equipped 3D Weapon Model & trigger draw animation on swap
+      const weaponItem = gs.hero.equipment.weapon;
+      const wSig = weaponItem ? `${weaponItem.id}|${weaponItem.name}|${weaponItem.rarity}` : 'none';
+      if (anim.lastWeaponSignature !== wSig) {
+        anim.lastWeaponSignature = wSig;
+        anim.weaponEquipAt = nowSec;
+      }
+      const activeArch = fpRig.setWeapon(weaponItem);
+      if (nowSec - anim.swordSwingAt >= WEAPON_SPECS[anim.swingArchetype].swingDuration) {
+        anim.swingArchetype = activeArch;
+      }
+
       updateVisibilityShading(gs);
       syncDynamicSurfaces(gs);
 
-      // Sync Ground Loot 3D models
+      // Sync Ground Loot 3D models (weapon-accurate 3D blades, polearms, flasks & relics)
       const liveLootIds = new Set<string>();
       for (const gl of gs.groundLoot) {
         liveLootIds.add(gl.id);
         let entry = lootMap.get(gl.id);
         if (!entry) {
-          const group = createLoot3DModel(gl.item.kind, gl.item.rarity, textures.contactShadow);
+          const group = createLoot3DModel(gl.item, textures, isSoftwareGl);
           const { wx, wz } = gridToWorld(gl.x, gl.y);
           group.position.set(wx, 0, wz);
           propsGroup.add(group);
@@ -822,14 +903,22 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
       // Sync Companion 3D model
       const chick = chickenRef.current;
       if (gs.companion && chick && gs.companion.hp > 0) {
-        const key = `${chick.id}|${chick.visuals.primaryColor}|${chick.visuals.crestStyle}`;
+        const key = `${chick.id}|${chick.visuals.primaryColor}|${chick.visuals.crestStyle}|${chick.visuals.tailPlume}`;
         const { wx, wz } = gridToWorld(gs.companion.x, gs.companion.y);
         if (!compEntry || compEntry.chickenKey !== key) {
           if (compEntry) actorsGroup.remove(compEntry.handle.group);
           const handle = createChicken3DModel(chick.visuals, chick.breedTier, textures.contactShadow);
           handle.group.position.set(wx, 0, wz);
           actorsGroup.add(handle.group);
-          compEntry = { chickenKey: key, handle, wx, wz };
+          compEntry = {
+            chickenKey: key,
+            handle,
+            wx,
+            wz,
+            attackAt: -10,
+            attackTargetWx: wx,
+            attackTargetWz: wz,
+          };
         }
         compEntry.handle.group.visible = true;
       } else if (compEntry) {
@@ -843,7 +932,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         liveEnemyIds.add(enemy.id);
         let entry = enemyMap.get(enemy.id);
         if (!entry) {
-          const handle = createEnemy3DModel(enemy.archetype, enemy.isBoss, textures.contactShadow);
+          const handle = createEnemy3DModel(enemy.archetype, enemy.isBoss, textures);
           const { wx, wz } = gridToWorld(enemy.x, enemy.y);
           handle.group.position.set(wx, 0, wz);
           const hitbox = new THREE.Mesh(
@@ -854,7 +943,16 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
           hitbox.userData = { kind: 'enemy', enemyId: enemy.id, gx: enemy.x, gy: enemy.y };
           handle.group.add(hitbox);
           actorsGroup.add(handle.group);
-          entry = { handle, wx, wz, hitbox, lastHp: enemy.hp };
+          entry = {
+            handle,
+            wx,
+            wz,
+            hitbox,
+            lastHp: enemy.hp,
+            attackAt: -10,
+            attackTargetWx: wx,
+            attackTargetWz: wz,
+          };
           enemyMap.set(enemy.id, entry);
         }
         entry.hitbox.userData.gx = enemy.x;
@@ -879,14 +977,13 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
 
       for (const [id, entry] of Array.from(enemyMap.entries())) {
         if (!liveEnemyIds.has(id)) {
-          // Give defeated enemy a 0.38s KO topple transition before removal
           entry.handle.group.remove(entry.hitbox);
           dyingGhosts.push({
             handle: entry.handle,
             wx: entry.wx,
             wz: entry.wz,
             bornAt: nowSec,
-            duration: 0.38,
+            duration: 0.42,
           });
           enemyMap.delete(id);
         }
@@ -961,7 +1058,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
       rangeInst.count = rangeIdx;
       rangeInst.instanceMatrix.needsUpdate = true;
 
-      // Process newly emitted VisualEvents
+      // Process newly emitted VisualEvents -> trigger Hero, Companion & Enemy 3D Attack Animations!
       for (const ev of gs.visualEvents) {
         if (seenEventsRef.current.has(ev.id)) continue;
         seenEventsRef.current.add(ev.id);
@@ -974,23 +1071,53 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         }
 
         if (ev.kind === 'damage' && ev.targetId) {
-          hitFlashUntilRef.current.set(ev.targetId, nowSec + 0.14);
+          hitFlashUntilRef.current.set(ev.targetId, nowSec + 0.15);
           if (ev.targetId === 'hero') {
             anim.trauma = Math.min(1, anim.trauma + 0.45);
           }
         }
 
         if (ev.kind === 'slash') {
-          if (ev.fromX === gs.hero.x && ev.fromY === gs.hero.y) {
+          const isHeroSlash =
+            ev.actor === 'hero' || (!ev.actor && ev.fromX === gs.hero.x && ev.fromY === gs.hero.y);
+          const isCompSlash =
+            ev.actor === 'companion' ||
+            (!ev.actor && gs.companion && ev.fromX === gs.companion.x && ev.fromY === gs.companion.y);
+
+          if (isHeroSlash) {
+            const wArch = (ev.weaponArchetype as WeaponArchetype) || getWeaponArchetype(gs.hero.equipment.weapon);
+            const wEnchant = getWeaponEnchantment(gs.hero.equipment.weapon);
             anim.swordSwingAt = nowSec;
+            anim.swingArchetype = wArch;
+            anim.swingColor = wEnchant.element ? wEnchant.glowHex : WEAPON_SPECS[wArch].trailColor;
+            if (wArch === 'basalt_cleaver') {
+              anim.trauma = Math.min(1, anim.trauma + 0.24);
+            }
+            const hasFoeAtTile = gs.enemies.some((e) => e.x === ev.x && e.y === ev.y);
+            if (hasFoeAtTile) {
+              spawnBurst3D(wx, 1.1, wz, ev.color, 14, 1.05);
+            }
+          } else if (isCompSlash && compEntry) {
+            compEntry.attackAt = nowSec;
+            compEntry.attackTargetWx = wx;
+            compEntry.attackTargetWz = wz;
+            spawnBurst3D(wx, 0.95, wz, ev.color, 11, 0.95);
+          } else if (ev.actor === 'enemy' && ev.actorId) {
+            const eEntry = enemyMap.get(ev.actorId);
+            if (eEntry) {
+              eEntry.attackAt = nowSec;
+              eEntry.attackTargetWx = wx;
+              eEntry.attackTargetWz = wz;
+            }
+            spawnBurst3D(wx, 1.15, wz, ev.color, 10, 0.9);
+          } else {
+            spawnBurst3D(wx, 1.05, wz, ev.color, 9, 0.9);
           }
-          spawnBurst3D(wx, 1.05, wz, ev.color, 9, 0.9);
         } else if (ev.kind === 'projectile' && ev.fromX !== undefined && ev.fromY !== undefined) {
           anim.spellCastAt = nowSec;
           const pSlot = projectiles.find((p) => !p.active) ?? projectiles[0];
           const slotIdx = projectiles.indexOf(pSlot);
           const startW = gridToWorld(ev.fromX, ev.fromY);
-          // Launch from hero's left spell catalyst hand
           const rightX = Math.cos(anim.yaw);
           const rightZ = -Math.sin(anim.yaw);
           pSlot.active = true;
@@ -1001,11 +1128,11 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
           pSlot.toY = 0.85;
           pSlot.toZ = wz;
           pSlot.bornAt = nowSec;
-          pSlot.duration = 0.22;
+          pSlot.duration = 0.24;
           (projMeshes[slotIdx].material as THREE.MeshBasicMaterial).color.set(ev.color);
           projMeshes[slotIdx].visible = true;
         } else if (ev.kind === 'combo' || ev.kind === 'burst' || ev.kind === 'death' || ev.kind === 'lightning_chain') {
-          spawnBurst3D(wx, 0.85, wz, ev.color, ev.kind === 'combo' || ev.kind === 'death' ? 20 : 10, 1.25);
+          spawnBurst3D(wx, 0.85, wz, ev.color, ev.kind === 'combo' || ev.kind === 'death' ? 22 : 11, 1.25);
         }
 
         if (ev.text) {
@@ -1067,7 +1194,6 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         }
       }
 
-      // Draw 3D First-Person View Cone + Hero Dot
       const hx = gs.hero.x * scale + scale / 2;
       const hy = gs.hero.y * scale + scale / 2;
       const fx = -Math.sin(yaw);
@@ -1084,7 +1210,6 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
       ctx.fillRect(hx - 2, hy - 2, 4, 4);
     };
 
-    // Expose step-turn handler for keyboard Q/E & mobile turn buttons
     if (turnTriggerRef) {
       turnTriggerRef.current = (deltaSteps: number) => {
         const anim = camAnimRef.current;
@@ -1099,7 +1224,6 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
 
     syncEventsRef.current = syncActorsAndEvents;
 
-    // Initial dungeon build & shader pre-warm
     rebuildFloorArchitecture(stateRef.current);
     syncActorsAndEvents(stateRef.current);
     if (!isSoftwareGl) {
@@ -1266,7 +1390,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
       const dampFast = 1 - Math.exp(-13 * dt);
       const dampMed = 1 - Math.exp(-10 * dt);
 
-      // 1. Smoothly damp Hero 3D camera position & walk gait head-bob
+      // 1. Hero 3D Camera Position, Walk Gait Bob & Weapon Attack Camera Kick
       const desiredHero = gridToWorld(gs.hero.x, gs.hero.y);
       const prevWx = anim.wx;
       const prevWz = anim.wz;
@@ -1277,55 +1401,110 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         anim.bobPhase += stepDist * 3.1;
       }
       const moveSpeed = stepDist / dt;
-      const bobY = Math.sin(anim.bobPhase) * Math.min(0.065, moveSpeed * 0.012);
+      const bobY = Math.sin(anim.bobPhase) * Math.min(0.06, moveSpeed * 0.012);
 
-      // Smoothly damp camera yaw & pitch
       anim.yaw += shortestAngleDelta(anim.yaw, anim.targetYaw) * dampFast;
       anim.pitch += (anim.targetPitch - anim.pitch) * dampFast;
 
-      // Trauma-squared camera shake
+      // Sample active weapon attack pose (windup -> active strike -> follow-through -> recovery)
+      const activeSpec = WEAPON_SPECS[anim.swingArchetype] ?? WEAPON_SPECS.ironblade;
+      const swingElapsed = nowSec - anim.swordSwingAt;
+      const swingP = swingElapsed >= 0 && swingElapsed < activeSpec.swingDuration
+        ? swingElapsed / activeSpec.swingDuration
+        : 0;
+      const attackPose = sampleWeaponAttackPose(anim.swingArchetype, swingP);
+
+      // Trauma-squared camera shake + directional martial camera kick
       anim.trauma = Math.max(0, anim.trauma - dt * 2.4);
       const shakeAmt = anim.trauma * anim.trauma;
-      const shakeYaw = (Math.random() - 0.5) * 0.09 * shakeAmt;
-      const shakePitch = (Math.random() - 0.5) * 0.09 * shakeAmt;
+      const shakeYaw = (Math.random() - 0.5) * 0.085 * shakeAmt;
+      const shakePitch = (Math.random() - 0.5) * 0.085 * shakeAmt;
 
       camera.position.set(anim.wx, EYE_HEIGHT + bobY, anim.wz);
-      camera.rotation.set(anim.pitch + shakePitch, anim.yaw + shakeYaw, 0);
+      camera.rotation.set(
+        anim.pitch + shakePitch + attackPose.cameraKickPitch,
+        anim.yaw + shakeYaw + attackPose.cameraKickYaw,
+        attackPose.cameraKickRoll
+      );
 
-      // Keep directional shadow frustum anchored around hero
       keyLight.position.set(anim.wx + 8, 16, anim.wz + 7);
       keyLight.target.position.set(anim.wx, 0, anim.wz);
 
-      // Subtle torchlight flicker
-      heroTorch.intensity = 5.2 + Math.sin(nowSec * 9.5) * 0.25 + Math.cos(nowSec * 15.3) * 0.15;
+      heroTorch.intensity = 5.4 + Math.sin(nowSec * 9.5) * 0.25 + Math.cos(nowSec * 15.3) * 0.14;
+      textures.waterBump.offset.x = (nowSec * 0.035) % 1;
+      textures.waterBump.offset.y = (nowSec * 0.025) % 1;
 
-      // 2. First-Person Viewmodel Animations (aspect-responsive for both desktop & portrait phone)
-      const handX = Math.min(0.42, Math.max(0.18, camera.aspect * 0.35));
-      const handY = camera.aspect < 0.8 ? -0.29 : -0.35;
-      const idleSwayX = Math.sin(nowSec * 1.9) * 0.007;
-      const idleSwayY = Math.cos(nowSec * 1.9 * 2) * 0.006 - bobY * 0.55;
+      // 2. First-Person Weapon Viewmodel Posture, Swap Draw & Attack Kinematics
+      const restSpec = WEAPON_SPECS[getWeaponArchetype(gs.hero.equipment.weapon)] ?? WEAPON_SPECS.ironblade;
+      const handX = Math.min(restSpec.basePosturePos[0], Math.max(0.2, camera.aspect * 0.34));
+      const handY = camera.aspect < 0.8 ? restSpec.basePosturePos[1] + 0.05 : restSpec.basePosturePos[1];
+      const handZ = restSpec.basePosturePos[2];
+      const idleSwayX = Math.sin(nowSec * 1.85) * 0.0065;
+      const idleSwayY = Math.cos(nowSec * 3.7) * 0.0055 - bobY * 0.5;
 
-      const swingElapsed = nowSec - anim.swordSwingAt;
-      if (swingElapsed >= 0 && swingElapsed < 0.32) {
-        const p = swingElapsed / 0.32;
-        const slashArc = Math.sin(p * Math.PI);
-        fpRig.swordPivot.position.set(handX - slashArc * 0.28, handY + slashArc * 0.1, -0.62 - slashArc * 0.2);
-        fpRig.swordPivot.rotation.set(-0.48 - slashArc * 0.95, -0.38 + slashArc * 0.8, 0.32 + slashArc * 0.85);
+      const equipElapsed = nowSec - anim.weaponEquipAt;
+      const equipDip = equipElapsed >= 0 && equipElapsed < 0.25 ? Math.pow(1 - equipElapsed / 0.25, 2) : 0;
+
+      fpRig.swordPivot.position.set(
+        handX + idleSwayX + attackPose.posOffset[0],
+        handY + idleSwayY + attackPose.posOffset[1] - equipDip * 0.26,
+        handZ + attackPose.posOffset[2] + equipDip * 0.1
+      );
+      fpRig.swordPivot.rotation.set(
+        restSpec.basePostureRot[0] + attackPose.rotOffset[0] - equipDip * 0.55,
+        restSpec.basePostureRot[1] + attackPose.rotOffset[1],
+        restSpec.basePostureRot[2] + attackPose.rotOffset[2]
+      );
+
+      // Drive 3D Camera-Space Slash Arc Ribbon OR Spear Thrust Shockwave Cone
+      if (attackPose.slashIntensity > 0.02) {
+        if (activeSpec.isThrust) {
+          fpRig.slashGroup.visible = false;
+          fpRig.thrustConeGroup.visible = true;
+          fpRig.thrustConeMat.color.setHex(anim.swingColor);
+          fpRig.thrustConeMat.opacity = attackPose.slashIntensity * 0.62;
+          fpRig.thrustConeGroup.position.set(0.14, -0.08, -0.88 - attackPose.slashProgress * 0.78);
+          fpRig.thrustConeGroup.rotation.set(0.08, 0.2, attackPose.slashProgress * 5.4);
+        } else {
+          fpRig.thrustConeGroup.visible = false;
+          fpRig.slashGroup.visible = true;
+          fpRig.slashRibbonMat.color.setHex(anim.swingColor);
+          fpRig.slashRibbonMat.opacity = attackPose.slashIntensity * 0.78;
+          const isSecondTwinSlice = anim.swingArchetype === 'crypt_falchion' && attackPose.slashProgress > 0.5;
+          const planeTilt = isSecondTwinSlice ? -activeSpec.slashPlaneTilt - 0.52 : activeSpec.slashPlaneTilt;
+          fpRig.slashGroup.rotation.set(0.16, 0, planeTilt);
+          const sweepPhase = anim.swingArchetype === 'crypt_falchion'
+            ? (attackPose.slashProgress % 0.5) * 2
+            : attackPose.slashProgress;
+          fpRig.slashGroup.children[0].rotation.z = (0.5 - sweepPhase) * (isSecondTwinSlice ? -2.2 : 2.2);
+        }
       } else {
-        fpRig.swordPivot.position.set(handX + idleSwayX, handY + idleSwayY, -0.62);
-        fpRig.swordPivot.rotation.set(-0.48, -0.38, 0.32);
+        fpRig.slashGroup.visible = false;
+        fpRig.thrustConeGroup.visible = false;
       }
 
+      // Left Hand Astrolabe Spell Catalyst Gauntlet Animation
       const castElapsed = nowSec - anim.spellCastAt;
-      const castThrust = castElapsed >= 0 && castElapsed < 0.26 ? Math.sin((castElapsed / 0.26) * Math.PI) : 0;
-      fpRig.orbPivot.position.set(-handX - idleSwayX, handY + 0.02 + idleSwayY + castThrust * 0.08, -0.6 - castThrust * 0.2);
+      const castThrust = castElapsed >= 0 && castElapsed < 0.3 ? Math.sin((castElapsed / 0.3) * Math.PI) : 0;
+      const leftX = Math.min(0.4, Math.max(0.2, camera.aspect * 0.34));
+      fpRig.orbPivot.position.set(
+        -leftX - idleSwayX + castThrust * 0.05,
+        handY + 0.02 + idleSwayY + castThrust * 0.09,
+        -0.58 - castThrust * 0.24
+      );
+      fpRig.orbPivot.rotation.set(-0.14 - castThrust * 0.32, 0.28, -0.14);
+      const spinMult = 1 + castThrust * 5;
+      fpRig.gimbalOuter.rotation.x = nowSec * 1.4 * spinMult;
+      fpRig.gimbalOuter.rotation.y = nowSec * 0.9 * spinMult;
+      fpRig.gimbalInner.rotation.y = -nowSec * 1.9 * spinMult;
+      fpRig.gimbalInner.rotation.z = nowSec * 1.3 * spinMult;
       const orbCore = fpRig.orbPivot.getObjectByName('orbCore');
       if (orbCore) {
-        orbCore.rotation.y = nowSec * 2.1;
-        orbCore.rotation.x = nowSec * 1.3;
+        orbCore.rotation.y = nowSec * 2.2 * spinMult;
+        orbCore.rotation.x = nowSec * 1.4 * spinMult;
       }
 
-      // 3. Companion 3D Glide, Hop, Wing Flap & Gaze
+      // 3. Companion 3D Glide, Aerial Talon-Pounce Attack Animation & Wing Beats
       if (compEntry && compEntry.handle.group.visible && gs.companion) {
         const cTarget = gridToWorld(gs.companion.x, gs.companion.y);
         const dx = cTarget.wx - compEntry.wx;
@@ -1333,45 +1512,100 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         compEntry.wx += dx * dampMed;
         compEntry.wz += dz * dampMed;
         const cMoving = Math.hypot(dx, dz);
-        const hopY = Math.min(0.24, cMoving * 0.32) + Math.abs(Math.sin(nowSec * 3.8)) * 0.03;
-        compEntry.handle.group.position.set(compEntry.wx, hopY, compEntry.wz);
 
-        // Face nearest visible enemy or hero's forward direction
+        const cAtkElapsed = nowSec - compEntry.attackAt;
+        const cAtkP = cAtkElapsed >= 0 && cAtkElapsed < 0.38 ? cAtkElapsed / 0.38 : 0;
+        const cLunge = cAtkP > 0 ? Math.sin(cAtkP * Math.PI) : 0;
+
+        const renderWx = THREE.MathUtils.lerp(compEntry.wx, compEntry.attackTargetWx, cLunge * 0.56);
+        const renderWz = THREE.MathUtils.lerp(compEntry.wz, compEntry.attackTargetWz, cLunge * 0.56);
+        const hopY =
+          cLunge * 0.54 +
+          Math.min(0.22, cMoving * 0.3) +
+          Math.abs(Math.sin(nowSec * 3.8)) * 0.025;
+
+        compEntry.handle.group.position.set(renderWx, hopY, renderWz);
+
         let lookX = compEntry.wx - Math.sin(anim.yaw) * 3;
         let lookZ = compEntry.wz - Math.cos(anim.yaw) * 3;
-        for (const e of gs.enemies) {
-          if (e.hp > 0 && gs.tiles[e.y]?.[e.x]?.visible) {
-            const ew = gridToWorld(e.x, e.y);
-            if (Math.hypot(ew.wx - compEntry.wx, ew.wz - compEntry.wz) < 8) {
-              lookX = ew.wx;
-              lookZ = ew.wz;
-              break;
+        if (cLunge > 0.01) {
+          lookX = compEntry.attackTargetWx;
+          lookZ = compEntry.attackTargetWz;
+        } else {
+          for (const e of gs.enemies) {
+            if (e.hp > 0 && gs.tiles[e.y]?.[e.x]?.visible) {
+              const ew = gridToWorld(e.x, e.y);
+              if (Math.hypot(ew.wx - compEntry.wx, ew.wz - compEntry.wz) < 8) {
+                lookX = ew.wx;
+                lookZ = ew.wz;
+                break;
+              }
             }
           }
         }
         compEntry.handle.group.lookAt(lookX, hopY, lookZ);
-        const flap = Math.sin(nowSec * 12) * (cMoving > 0.05 ? 0.55 : 0.12);
+        compEntry.handle.headGroup.rotation.x = cLunge * 0.48;
+        const flapAmp = cLunge > 0.01 ? 0.95 : cMoving > 0.05 ? 0.55 : 0.12;
+        const flapSpeed = cLunge > 0.01 ? 26 : 12;
+        const flap = Math.sin(nowSec * flapSpeed) * flapAmp;
         compEntry.handle.wingL.rotation.z = flap;
         compEntry.handle.wingR.rotation.z = -flap;
         compEntry.handle.setFlash((hitFlashUntilRef.current.get('companion') ?? 0) > nowSec);
       }
 
-      // 4. Enemies 3D Glide, Idle/Windup Posture, Hit-Flash & HP Billboarding
+      // 4. Enemies 3D Glide, Archetype-Specific Attack Animations, Telegraph Windups & HP Billboards
       for (const enemy of gs.enemies) {
         const entry = enemyMap.get(enemy.id);
         if (!entry || !entry.handle.group.visible) continue;
         const eTarget = gridToWorld(enemy.x, enemy.y);
         entry.wx += (eTarget.wx - entry.wx) * dampMed;
         entry.wz += (eTarget.wz - entry.wz) * dampMed;
-        const bob = Math.sin(nowSec * 3.2 + enemy.x) * 0.035;
-        entry.handle.group.position.set(entry.wx, Math.max(0, bob), entry.wz);
+
+        const eAtkElapsed = nowSec - entry.attackAt;
+        const eAtkP = eAtkElapsed >= 0 && eAtkElapsed < 0.44 ? eAtkElapsed / 0.44 : 0;
+        const eLunge = eAtkP > 0 ? Math.sin(eAtkP * Math.PI) : 0;
+
+        const renderEx = THREE.MathUtils.lerp(entry.wx, entry.attackTargetWx, eLunge * 0.42);
+        const renderEz = THREE.MathUtils.lerp(entry.wz, entry.attackTargetWz, eLunge * 0.42);
+        const bob = Math.sin(nowSec * 3.1 + enemy.x) * 0.032;
+
+        entry.handle.group.position.set(renderEx, Math.max(0, bob), renderEz);
         entry.handle.group.lookAt(anim.wx, 0, anim.wz);
         entry.handle.setFlash((hitFlashUntilRef.current.get(enemy.id) ?? 0) > nowSec);
 
-        if (enemy.archetype === 'voltaic_wisp') {
-          entry.handle.animPart.rotation.y = nowSec * 2.6;
-        } else if (enemy.telegraph) {
-          entry.handle.animPart.position.y = 1.2 + Math.sin(nowSec * 14) * 0.08;
+        // Archetype-specific articulated limb / jaw / weapon choreography
+        if (enemy.archetype === 'mire_stalker') {
+          entry.handle.animPart.position.z = 0.42 + eLunge * 0.24;
+          if (entry.handle.secondaryPart) {
+            entry.handle.secondaryPart.rotation.x = eAtkP > 0 && eAtkP < 0.45 ? 0.58 : Math.abs(Math.sin(nowSec * 3)) * 0.08;
+          }
+        } else if (enemy.archetype === 'cinder_cultist') {
+          const raise = enemy.telegraph ? 0.32 + Math.sin(nowSec * 10) * 0.06 : eLunge * 0.48;
+          entry.handle.animPart.position.y = 0.92 + raise;
+          entry.handle.animPart.rotation.x = -eLunge * 0.85;
+        } else if (enemy.archetype === 'basalt_golem') {
+          if (enemy.telegraph) {
+            entry.handle.animPart.rotation.x = -1.25 + Math.sin(nowSec * 14) * 0.08;
+          } else if (eAtkP > 0) {
+            entry.handle.animPart.rotation.x = eAtkP < 0.35 ? -1.25 * (eAtkP / 0.35) : -1.25 + 2.15 * ((eAtkP - 0.35) / 0.65);
+          } else {
+            entry.handle.animPart.rotation.x = Math.sin(nowSec * 2.4) * 0.08;
+          }
+        } else if (enemy.archetype === 'voltaic_wisp') {
+          const wSpin = enemy.telegraph || eAtkP > 0 ? 7.5 : 2.4;
+          entry.handle.animPart.rotation.y += dt * wSpin;
+          if (entry.handle.secondaryPart) {
+            entry.handle.secondaryPart.rotation.x -= dt * wSpin * 1.3;
+          }
+        } else if (enemy.archetype === 'obsidian_warden') {
+          if (enemy.telegraph) {
+            entry.handle.animPart.rotation.x = -1.05 + Math.sin(nowSec * 12) * 0.08;
+          } else if (eAtkP > 0) {
+            entry.handle.animPart.rotation.x = eAtkP < 0.3 ? -1.1 * (eAtkP / 0.3) : -1.1 + 2.35 * Math.sin(((eAtkP - 0.3) / 0.7) * Math.PI);
+            entry.handle.animPart.rotation.z = -eLunge * 0.52;
+          } else {
+            entry.handle.animPart.rotation.set(Math.sin(nowSec * 2) * 0.06, 0, 0);
+          }
         }
 
         const hpBillboard = entry.handle.group.getObjectByName('hpBillboard');
@@ -1390,30 +1624,29 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
           continue;
         }
         g.handle.group.rotation.x = -t * (Math.PI / 2);
-        g.handle.group.scale.setScalar(Math.max(0.05, 1 - t * 0.45));
+        g.handle.group.scale.setScalar(Math.max(0.05, 1 - t * 0.42));
       }
 
-      // 5. Animate Shrine Helix, Loot Bob, Fire Tongues, Sconce Flames & Accent Lights
+      // 5. Shrine Helix, Loot Presentation Spin, Fire Plumes & Sconce Lights
       if (shrineHandle && shrineHandle.group.visible) {
         shrineHandle.helixGroup.rotation.y = nowSec * 1.4;
-        shrineHandle.helixGroup.position.y = 1.65 + Math.sin(nowSec * 2.4) * 0.08;
+        shrineHandle.helixGroup.position.y = 1.68 + Math.sin(nowSec * 2.4) * 0.08;
       }
 
       for (const [, lEntry] of lootMap) {
         if (!lEntry.group.visible) continue;
         const bob = lEntry.group.getObjectByName('bobGroup');
         if (bob) {
-          bob.rotation.y = nowSec * 1.8;
-          bob.position.y = 0.34 + Math.sin(nowSec * 3.2 + lEntry.gx) * 0.06;
+          bob.rotation.y = nowSec * 1.6;
+          bob.position.y = 0.36 + Math.sin(nowSec * 3.1 + lEntry.gx) * 0.055;
         }
       }
 
       for (const f of fireFlames) {
         const ph = (f.userData.phase as number) || 0;
-        f.scale.y = 0.8 + Math.sin(nowSec * 11 + ph) * 0.28;
+        f.scale.y = 0.82 + Math.sin(nowSec * 11 + ph) * 0.26;
       }
 
-      // Assign the 4 pooled PointLights to nearest visible shrine / sconces
       let lightIdx = 0;
       if (shrineHandle && gs.tiles[shrineHandle.gy]?.[shrineHandle.gx]?.visible && lightIdx < accentLights.length) {
         const sw = gridToWorld(shrineHandle.gx, shrineHandle.gy);
@@ -1425,13 +1658,13 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
       for (const sc of sconceList) {
         const flame = sc.group.getObjectByName('flame');
         if (flame) {
-          flame.scale.y = 1.25 + Math.sin(nowSec * 13 + sc.wx) * 0.25;
+          flame.scale.y = 1.15 + Math.sin(nowSec * 13 + sc.wx) * 0.22;
         }
         if (lightIdx < accentLights.length && gs.tiles[sc.gy]?.[sc.gx]?.visible) {
           if (Math.hypot(sc.wx - anim.wx, sc.wz - anim.wz) < 16) {
             const pl = accentLights[lightIdx++];
             pl.color.setHex(0xf97316);
-            pl.intensity = 2.4 + Math.sin(nowSec * 10 + sc.wz) * 0.3;
+            pl.intensity = 2.5 + Math.sin(nowSec * 10 + sc.wz) * 0.3;
             pl.position.set(sc.wx, 2.2, sc.wz);
           }
         }
@@ -1450,7 +1683,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         hoverRing.visible = false;
       }
 
-      // 7. Advance 3D Projectiles & Pooled Instanced Particles
+      // 7. Advance 3D Projectiles & Pooled Instanced Sparks
       for (let i = 0; i < projectiles.length; i++) {
         const pr = projectiles[i];
         const m = projMeshes[i];
@@ -1499,7 +1732,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
 
       renderer.render(scene, camera);
 
-      // 8. Project Floating World-to-Screen Combat Numbers (guarded by v.z >= -1 && v.z <= 1)
+      // 8. Project Floating World-to-Screen Combat Numbers
       const rectW = renderer.domElement.clientWidth || window.innerWidth;
       const rectH = renderer.domElement.clientHeight || window.innerHeight;
       for (let i = 0; i < MAX_FLOATING_LABELS; i++) {
@@ -1551,7 +1784,6 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
 
     wakeLoopRef.current = () => {
       if (pausedRef.current) {
-        // Render one crisp static backdrop frame behind open modals
         lastTime = performance.now() / 1000;
         renderSceneStep();
         return;
@@ -1563,7 +1795,6 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
       }
     };
 
-    // Start loop immediately
     wakeLoopRef.current();
 
     return () => {
@@ -1600,8 +1831,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
   }, [turnTriggerRef]);
 
   return (
-    <div className="relative w-full h-full select-none overflow-hidden bg-[#090b10]">
-      {/* Isolated Three.js WebGL Mount Container */}
+    <div className="relative w-full h-full select-none overflow-hidden bg-[#080a0f]">
       <div
         ref={mountRef}
         data-testid="dungeon-3d-viewport"
@@ -1609,7 +1839,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         className="w-full h-full cursor-crosshair"
       />
 
-      {/* Pooled World-to-Screen Floating Combat Labels (zero React re-renders) */}
+      {/* Pooled World-to-Screen Floating Combat Labels */}
       <div className="fixed inset-0 pointer-events-none z-10 overflow-hidden">
         {Array.from({ length: MAX_FLOATING_LABELS }).map((_, i) => (
           <div
@@ -1623,12 +1853,12 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         ))}
       </div>
 
-      {/* Desktop Top-Right First-Person Radar Minimap with Live View Frustum Cone */}
+      {/* Desktop Top-Right First-Person Radar Minimap */}
       <div
         className="hidden md:block fixed top-[66px] right-4 z-10 pointer-events-none p-1 rounded-sm bg-[#0b0d12]/88 border border-[#e2d6c2]/22 shadow-lg"
         aria-hidden="true"
       >
-        <canvas ref={minimapRef} className="block pixelated" />
+        <canvas ref={minimapRef} className="block" />
       </div>
     </div>
   );
