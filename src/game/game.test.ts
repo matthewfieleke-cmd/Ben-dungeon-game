@@ -25,7 +25,8 @@ import {
   unlockSkillNode,
 } from './engine';
 import { canUnlockSkill, computeSkillModifiers } from './skills';
-import { Tile } from './types';
+import { chooseTacticalStep, evaluateBestEnemyMove } from './enemyAi';
+import { Enemy, Tile } from './types';
 
 function makeFlatGrid(w: number, h: number): Tile[][] {
   return Array.from({ length: h }, (_, y) =>
@@ -442,5 +443,158 @@ test('All 6 hyper-realistic weapon archetypes map cleanly, cycle in loadout, and
     )
   );
 });
+
+test('Grass terrain spawns on Floor 1 and triggers BRUSHFIRE with fire and HOARFROST SNAP with frost', () => {
+  const floor1 = generateDungeonFloor(202608, 1);
+  let grassCount = 0;
+  let waterCount = 0;
+  let oilCount = 0;
+  for (const row of floor1.tiles) {
+    for (const tile of row) {
+      if (tile.surface === 'grass') grassCount++;
+      if (tile.surface === 'water') waterCount++;
+      if (tile.surface === 'oil') oilCount++;
+    }
+  }
+  assert.ok(grassCount >= 4, `Expected visible grass patches on Floor 1, got ${grassCount}`);
+  assert.ok(waterCount >= 3, `Expected water pools on Floor 1, got ${waterCount}`);
+  assert.ok(oilCount >= 3, `Expected oil slicks on Floor 1, got ${oilCount}`);
+
+  // Fire on connected grass flood-fills into a BRUSHFIRE
+  const grassGrid = makeFlatGrid(7, 7);
+  for (let x = 1; x <= 5; x++) {
+    grassGrid[3][x].surface = 'grass';
+  }
+  const brushRes = applyElementToTile(grassGrid, 2, 3, 'fire');
+  assert.equal(brushRes.reactionName, 'BRUSHFIRE');
+  assert.equal(brushRes.affectedTiles.length, 5);
+  assert.equal(grassGrid[3][1].surface, 'fire');
+  assert.equal(grassGrid[3][5].surface, 'fire');
+
+  // Frost on connected grass flash-freezes into HOARFROST SNAP ice
+  const frostGrid = makeFlatGrid(7, 7);
+  for (let y = 1; y <= 4; y++) {
+    frostGrid[y][3].surface = 'grass';
+  }
+  const snapRes = applyElementToTile(frostGrid, 3, 2, 'frost');
+  assert.equal(snapRes.reactionName, 'HOARFROST SNAP');
+  assert.equal(snapRes.affectedTiles.length, 4);
+  assert.equal(frostGrid[1][3].surface, 'ice');
+  assert.equal(frostGrid[4][3].surface, 'ice');
+});
+
+test('Tactical Enemy AI routes around lethal hazards, chains elemental surface combos, and varies multi-attack kits', () => {
+  const [ignis] = createStarterFlock();
+  const baseRun = createNewRun(9090, ignis);
+
+  // Set up clean 9x9 open tactical arena inside baseRun
+  const state = cloneState(baseRun);
+  state.width = 9;
+  state.height = 9;
+  state.tiles = makeFlatGrid(9, 9);
+  state.hero.x = 4;
+  state.hero.y = 4;
+  state.hero.status = { burning: 0, frozen: 0, poisoned: 0, shocked: 0, oiled: 0, shield: 0 };
+  state.companion = null;
+
+  const makeEnemy = (archetype: Enemy['archetype'], x: number, y: number): Enemy => ({
+    id: `test-${archetype}`,
+    name: archetype,
+    archetype,
+    x,
+    y,
+    hp: 60,
+    maxHp: 60,
+    atk: 12,
+    def: 3,
+    xpValue: 20,
+    isBoss: archetype === 'obsidian_warden',
+    telegraph: null,
+    cooldown: 0,
+    lastHitTurn: 0,
+    aiPosture: 'engage',
+    abilityCooldowns: {},
+    intentLabel: 'Ready',
+    status: { burning: 0, frozen: 0, shocked: 0, poisoned: 0, oiled: 0, shield: 0 },
+  });
+
+  // 1. Hazard-avoidant Dijkstra pathfinding: direct tile (4, 3) is burning fire; AI steps around via (3, 3) or (5, 3)
+  const stalker = makeEnemy('mire_stalker', 4, 2);
+  state.enemies = [stalker];
+  state.tiles[3][4].surface = 'fire';
+  const occupied = new Set<string>(['4,4', '4,2']);
+  const safeStep = chooseTacticalStep(state, stalker, occupied, { posture: 'engage' });
+  assert.ok(safeStep !== null, 'Stalker should find a safe flanking step');
+  assert.notEqual(`${safeStep.x},${safeStep.y}`, '4,3', 'Stalker must avoid stepping directly onto burning fire');
+
+  // When completely ringed by lethal fire and unenraged, enemy refuses to suicide into flames
+  for (let dy = -1; dy <= 1; dy++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      state.tiles[2 + dy][4 + dx].surface = 'fire';
+    }
+  }
+  const blockedByFire = chooseTacticalStep(state, stalker, occupied, { posture: 'engage' });
+  assert.equal(blockedByFire, null, 'Unenraged enemy should hold position rather than step onto lethal fire');
+
+  // Clear surfaces for AI utility evaluation checks
+  state.tiles = makeFlatGrid(9, 9);
+
+  // 2. Cinder Cultist combo intelligence: Pitch Vial on dry hero -> Cinder Bolt once oiled or on grass!
+  const cultist = makeEnemy('cinder_cultist', 4, 1);
+  state.enemies = [cultist];
+  const dryChoice = evaluateBestEnemyMove(state, cultist);
+  assert.equal(dryChoice.move, 'pitch_vial', 'Cultist should open with Pitch Vial when hero is dry on bare stone');
+  assert.equal(dryChoice.posture, 'kite');
+
+  state.tiles[4][4].surface = 'grass';
+  const grassComboChoice = evaluateBestEnemyMove(state, cultist);
+  assert.equal(grassComboChoice.move, 'cinder_bolt', 'Cultist should prioritize Cinder Bolt to ignite grass under hero');
+
+  // 3. Voltaic Wisp spikes Arc Lance utility when hero stands in water, and Phase Blinks when cornered & wounded on dry ground
+  state.tiles = makeFlatGrid(9, 9);
+  state.tiles[4][4].surface = 'water';
+  const wisp = makeEnemy('voltaic_wisp', 4, 1);
+  state.enemies = [wisp];
+  const waterWispChoice = evaluateBestEnemyMove(state, wisp);
+  assert.equal(waterWispChoice.move, 'arc_lance');
+  assert.ok(waterWispChoice.score >= 110, 'Arc Lance utility should spike strongly over conductive water');
+
+  state.tiles[4][4].surface = 'none';
+  wisp.x = 4;
+  wisp.y = 3; // Adjacent to hero at (4,4)
+  wisp.hp = 24; // 40% HP (< 75%)
+  const corneredWispChoice = evaluateBestEnemyMove(state, wisp);
+  assert.equal(corneredWispChoice.move, 'phase_blink', 'Wounded adjacent Wisp on dry stone should Phase Blink to safety');
+
+  // 4. Mire Stalker opens with Venom Spit on unpoisoned prey, then leaps in with Raking Pounce on follow-up
+  state.tiles = makeFlatGrid(9, 9);
+  stalker.x = 4;
+  stalker.y = 2; // 2 tiles from hero
+  state.enemies = [stalker];
+  const openerChoice = evaluateBestEnemyMove(state, stalker);
+  assert.equal(openerChoice.move, 'venom_spit');
+  stalker.lastMove = 'venom_spit';
+  const variedChoice = evaluateBestEnemyMove(state, stalker);
+  assert.equal(variedChoice.move, 'raking_pounce', 'Repeat penalty should chain Venom Spit into Raking Pounce');
+
+  // 5. Obsidian Warden transitions to enraged below 55% HP and expands Ruin Cross into an 8-way star
+  const warden = makeEnemy('obsidian_warden', 4, 2);
+  warden.hp = 25; // <= 55% of 60
+  state.enemies = [warden];
+  const enragedEval = evaluateBestEnemyMove(state, warden);
+  assert.equal(enragedEval.posture, 'enraged');
+  assert.equal(enragedEval.move, 'ruin_cross');
+
+  const afterBossTurn = performWaitTurn(state, ignis).state;
+  const updatedWarden = afterBossTurn.enemies.find((e) => e.id === warden.id);
+  assert.ok(updatedWarden?.telegraph, 'Enraged Obsidian Warden should plant Cataclysmic Ruin Star telegraph');
+  assert.equal(updatedWarden?.telegraph?.moveName, 'Cataclysmic Ruin Star');
+  assert.ok(
+    (updatedWarden?.telegraph?.tiles.length ?? 0) > 9,
+    'Enraged Ruin Star should cover both cardinal and diagonal rays (> 9 tiles)'
+  );
+});
+
 
 

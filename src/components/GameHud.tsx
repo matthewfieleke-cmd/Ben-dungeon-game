@@ -31,8 +31,9 @@ interface GameHudProps {
 
 const SURFACE_LABELS: Record<string, string> = {
   none: 'Stone Floor',
-  water: 'Water Pool (Conducts Lightning · Freezes)',
-  oil: 'Flammable Oil (Ignites violently with Fire)',
+  grass: 'Lush Crypt Grass (Ignites into Brushfire · Freezes into Hoarfrost)',
+  water: 'Crystal Water Pool (Conducts Lightning · Freezes into Ice)',
+  oil: 'Iridescent Pitch Oil (Ignites violently with Fire)',
   fire: 'Burning Flames (Deals Fire DoT · Melts Ice)',
   ice: 'Frozen Ice (Melts into Steam with Fire)',
   toxic_gas: 'Toxic Gas (Explodes with Fire · Poisons)',
@@ -106,13 +107,18 @@ export const GameHud: React.FC<GameHudProps> = ({
     );
     if (enemy) {
       const statuses = [
+        enemy.status.shield > 0 ? `Shield ${enemy.status.shield}` : '',
         enemy.status.burning > 0 ? 'Burning' : '',
         enemy.status.frozen > 0 ? 'Frozen' : '',
         enemy.status.shocked > 0 ? 'Shocked' : '',
+        enemy.status.poisoned > 0 ? 'Poisoned' : '',
         enemy.status.oiled > 0 ? 'Oiled' : '',
       ].filter(Boolean);
+      const intentTag = enemy.telegraph
+        ? `⚠ ${enemy.telegraph.moveName ?? enemy.telegraph.kind.toUpperCase()}`
+        : enemy.intentLabel ?? '';
       return {
-        label: `${enemy.name} · HP ${Math.round(enemy.hp)}/${Math.round(enemy.maxHp)}${statuses.length ? ` · ${statuses.join(', ')}` : ''}`,
+        label: `${enemy.name} · HP ${Math.round(enemy.hp)}/${Math.round(enemy.maxHp)}${intentTag ? ` · ${intentTag}` : ''}${statuses.length ? ` · ${statuses.join(', ')}` : ''}`,
         kind: 'enemy' as const,
       };
     }

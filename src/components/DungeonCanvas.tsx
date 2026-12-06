@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { CardinalFacing, Chicken, GameState, Point, SurfaceType } from '../game/types';
+import { CardinalFacing, Chicken, EnemyMoveKind, GameState, Point, SurfaceType } from '../game/types';
 import { SPELL_DEFINITIONS } from '../game/skills';
 import {
   EYE_HEIGHT,
@@ -111,14 +111,15 @@ const SURFACE_STYLES: Record<
   Exclude<SurfaceType, 'none'>,
   { color: number; emissive: number; emissiveIntensity: number; roughness: number; opacity: number; y: number }
 > = {
-  water: { color: 0x165e8d, emissive: 0x08334e, emissiveIntensity: 0.25, roughness: 0.04, opacity: 0.88, y: 0.024 },
-  electrified_water: { color: 0x38bdf8, emissive: 0xfacc15, emissiveIntensity: 0.95, roughness: 0.04, opacity: 0.92, y: 0.026 },
-  oil: { color: 0x120e16, emissive: 0x2e1505, emissiveIntensity: 0.18, roughness: 0.03, opacity: 0.96, y: 0.022 },
+  grass: { color: 0xffffff, emissive: 0x0f3d1e, emissiveIntensity: 0.22, roughness: 0.86, opacity: 0.98, y: 0.021 },
+  water: { color: 0xffffff, emissive: 0x0369a1, emissiveIntensity: 0.34, roughness: 0.03, opacity: 0.92, y: 0.025 },
+  electrified_water: { color: 0xe0f2fe, emissive: 0xfacc15, emissiveIntensity: 0.95, roughness: 0.03, opacity: 0.95, y: 0.027 },
+  oil: { color: 0xffffff, emissive: 0x291507, emissiveIntensity: 0.26, roughness: 0.02, opacity: 0.98, y: 0.023 },
   fire: { color: 0x7f1d1d, emissive: 0xdc2626, emissiveIntensity: 0.72, roughness: 0.52, opacity: 0.88, y: 0.028 },
-  ice: { color: 0xbae6fd, emissive: 0x0284c7, emissiveIntensity: 0.32, roughness: 0.06, opacity: 0.88, y: 0.025 },
+  ice: { color: 0xbae6fd, emissive: 0x0284c7, emissiveIntensity: 0.35, roughness: 0.05, opacity: 0.9, y: 0.025 },
   toxic_gas: { color: 0x4ade80, emissive: 0x15803d, emissiveIntensity: 0.65, roughness: 0.82, opacity: 0.5, y: 0.16 },
   steam: { color: 0xe2e8f0, emissive: 0x64748b, emissiveIntensity: 0.3, roughness: 0.9, opacity: 0.44, y: 0.22 },
-  bramble: { color: 0x3f6212, emissive: 0x1a2e05, emissiveIntensity: 0.22, roughness: 0.85, opacity: 0.94, y: 0.03 },
+  bramble: { color: 0xffffff, emissive: 0x1f2908, emissiveIntensity: 0.18, roughness: 0.88, opacity: 0.96, y: 0.024 },
 };
 
 function detectSoftwareGl(): boolean {
@@ -393,12 +394,12 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
     const telegraphGeo = new THREE.PlaneGeometry(TILE_WORLD_SIZE * 0.88, TILE_WORLD_SIZE * 0.88);
     telegraphGeo.rotateX(-Math.PI / 2);
     const telegraphMat = new THREE.MeshBasicMaterial({
-      color: 0xef4444,
+      color: 0xffffff,
       transparent: true,
-      opacity: 0.36,
+      opacity: 0.42,
       depthWrite: false,
     });
-    const telegraphInst = new THREE.InstancedMesh(telegraphGeo, telegraphMat, 48);
+    const telegraphInst = new THREE.InstancedMesh(telegraphGeo, telegraphMat, 96);
     telegraphInst.frustumCulled = false;
     telegraphInst.count = 0;
     scene.add(telegraphInst);
@@ -529,6 +530,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         attackAt: number;
         attackTargetWx: number;
         attackTargetWz: number;
+        lastMoveKind: EnemyMoveKind | null;
       }
     >();
     const dyingGhosts: DyingEnemyGhost[] = [];
@@ -543,11 +545,108 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
       attackTargetWz: number;
     } | null = null;
 
-    // Realistic PBR Elemental Surface Materials (Iridescent Oil, Specular Ripple Water, Crystalline Ice)
-    const surfacePlaneGeo = new THREE.PlaneGeometry(TILE_WORLD_SIZE * 0.94, TILE_WORLD_SIZE * 0.94);
+    // Hyper-Distinct PBR Elemental & Natural Terrain Materials + 3D Surface Micro-Props
+    const surfacePlaneGeo = new THREE.PlaneGeometry(TILE_WORLD_SIZE * 1.04, TILE_WORLD_SIZE * 1.04);
     surfacePlaneGeo.rotateX(-Math.PI / 2);
     const fireTongueGeo = new THREE.ConeGeometry(0.19, 0.58, 12);
     const fireCoreGeo = new THREE.ConeGeometry(0.1, 0.34, 10);
+
+    // Base-pivoted curved & tapered 3D grass blade ribbon geometry (7 vertices, 5 triangles per blade)
+    const grassBladeGeo = new THREE.BufferGeometry();
+    grassBladeGeo.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute(
+        [
+          -0.022, 0.0, 0.0,
+           0.022, 0.0, 0.0,
+          -0.016, 0.36, 0.035,
+           0.016, 0.36, 0.035,
+          -0.009, 0.72, 0.095,
+           0.009, 0.72, 0.095,
+           0.0,   1.0,  0.18,
+        ],
+        3
+      )
+    );
+    grassBladeGeo.setIndex([
+      0, 1, 2,
+      1, 3, 2,
+      2, 3, 4,
+      3, 5, 4,
+      4, 5, 6,
+    ]);
+    grassBladeGeo.computeVertexNormals();
+    const grassUniforms = { uGrassTime: { value: 0 } };
+    const grassBladeMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: 0x0a2e14,
+      emissiveIntensity: 0.22,
+      roughness: 0.88,
+      metalness: 0.0,
+      side: THREE.DoubleSide,
+    });
+    grassBladeMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uGrassTime = grassUniforms.uGrassTime;
+      shader.vertexShader =
+        'uniform float uGrassTime;\n' +
+        shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+#ifdef USE_INSTANCING
+float grassSway = sin(uGrassTime * 2.4 + instanceMatrix[3][0] * 1.4 + instanceMatrix[3][2] * 1.1) * position.y * 0.14;
+transformed.x += grassSway;
+#endif`
+        );
+    };
+    const cloverBudGeo = new THREE.SphereGeometry(0.045, 6, 6);
+    const cloverBudMat = new THREE.MeshBasicMaterial({ color: 0xbef264 });
+
+    // 3D Concentric Water Ripple Ring
+    const waterRippleGeo = new THREE.RingGeometry(0.26, 0.33, 24);
+    waterRippleGeo.rotateX(-Math.PI / 2);
+    const waterRippleMat = new THREE.MeshBasicMaterial({
+      color: 0xbae6fd,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.58,
+      depthWrite: false,
+    });
+    const voltSparkGeo = new THREE.OctahedronGeometry(0.09, 0);
+    const voltSparkMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+
+    // 3D Glossy Bubbling Oil/Tar Blister Domes
+    const oilBubbleGeo = new THREE.SphereGeometry(0.12, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55);
+    const oilBubbleMat = new THREE.MeshPhysicalMaterial({
+      color: 0x1c1226,
+      emissive: 0x451a03,
+      emissiveIntensity: 0.32,
+      roughness: 0.02,
+      metalness: 0.68,
+      clearcoat: 1.0,
+      iridescence: 1.0,
+      iridescenceIOR: 1.38,
+      iridescenceThicknessRange: [160, 480],
+    });
+
+    // 3D Bramble Briar Arch & Ice Crystal Spires
+    const brambleArchGeo = new THREE.TorusGeometry(0.42, 0.036, 6, 14, Math.PI);
+    const brambleArchMat = new THREE.MeshStandardMaterial({
+      color: 0x4d381e,
+      emissive: 0x1a2606,
+      emissiveIntensity: 0.15,
+      roughness: 0.86,
+    });
+    const iceShardGeo = new THREE.ConeGeometry(0.11, 0.44, 5);
+    const iceShardMat = new THREE.MeshPhysicalMaterial({
+      color: 0xe0f2fe,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.42,
+      roughness: 0.06,
+      clearcoat: 1.0,
+      transparent: true,
+      opacity: 0.82,
+    });
+
     const surfaceMaterials: Record<Exclude<SurfaceType, 'none'>, THREE.MeshPhysicalMaterial> = {} as Record<
       Exclude<SurfaceType, 'none'>,
       THREE.MeshPhysicalMaterial
@@ -555,21 +654,36 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
     for (const key of Object.keys(SURFACE_STYLES) as Array<Exclude<SurfaceType, 'none'>>) {
       const st = SURFACE_STYLES[key];
       const isLiquid = key === 'water' || key === 'electrified_water' || key === 'oil';
-      const bumpTex = isLiquid ? textures.waterBump : key === 'ice' ? textures.floorBump : null;
+      const albedoMap =
+        key === 'water' || key === 'electrified_water'
+          ? textures.waterPoolColor
+          : key === 'oil'
+            ? textures.oilSlickColor
+            : key === 'grass'
+              ? textures.grassPatchColor
+              : key === 'bramble'
+                ? textures.bramblePatchColor
+                : null;
+      const bumpTex = isLiquid ? textures.waterBump : key === 'ice' || key === 'grass' ? textures.floorBump : null;
       surfaceMaterials[key] = new THREE.MeshPhysicalMaterial({
         color: st.color,
+        ...(albedoMap ? { map: albedoMap } : {}),
         emissive: st.emissive,
         emissiveIntensity: st.emissiveIntensity,
-        ...(bumpTex ? { bumpMap: bumpTex, bumpScale: isLiquid ? 0.024 : 0.02 } : {}),
+        ...(bumpTex ? { bumpMap: bumpTex, bumpScale: isLiquid ? 0.028 : 0.02 } : {}),
         roughness: st.roughness,
-        metalness: key === 'oil' ? 0.55 : isLiquid || key === 'ice' ? 0.32 : 0.05,
+        metalness: key === 'oil' ? 0.62 : isLiquid || key === 'ice' ? 0.28 : 0.04,
         clearcoat: isLiquid || key === 'ice' ? 1.0 : 0,
-        clearcoatRoughness: 0.05,
-        iridescence: key === 'oil' ? 0.92 : 0,
-        iridescenceIOR: 1.45,
+        clearcoatRoughness: 0.04,
+        iridescence: key === 'oil' ? 1.0 : 0,
+        iridescenceIOR: 1.38,
+        iridescenceThicknessRange: key === 'oil' ? [140, 480] : [100, 400],
         transparent: true,
         opacity: st.opacity,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
       });
     }
     const fireTongueMat = new THREE.MeshBasicMaterial({
@@ -586,6 +700,9 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
     });
     let lastSurfaceSignature = '';
     const fireFlames: THREE.Object3D[] = [];
+    const waterRipples: THREE.Mesh[] = [];
+    const oilBubbles: THREE.Mesh[] = [];
+    let grassInstRef: THREE.InstancedMesh | null = null;
 
     const rebuildFloorArchitecture = (gs: GameState) => {
       while (architectureGroup.children.length > 0) {
@@ -771,10 +888,19 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
       if (sig === lastSurfaceSignature) return;
       lastSurfaceSignature = sig;
 
+      if (grassInstRef) {
+        grassInstRef.dispose();
+        grassInstRef = null;
+      }
       while (surfacesGroup.children.length > 0) {
         surfacesGroup.remove(surfacesGroup.children[0]);
       }
       fireFlames.length = 0;
+      waterRipples.length = 0;
+      oilBubbles.length = 0;
+
+      const grassTiles: Point[] = [];
+      const cloverPositions: Array<{ x: number; y: number; z: number }> = [];
 
       for (let i = 0; i < floorTileCoords.length; i++) {
         const pt = floorTileCoords[i];
@@ -786,9 +912,75 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
 
         const slab = new THREE.Mesh(surfacePlaneGeo, mat);
         slab.position.set(wx, style.y, wz);
+        // Deterministic per-tile rotation so organic puddle/turf contours never look repetitive
+        slab.rotation.y = ((pt.x * 3 + pt.y * 7) % 4) * (Math.PI / 2);
         surfacesGroup.add(slab);
 
-        if (t.surface === 'fire' && t.visible) {
+        if (t.surface === 'grass') {
+          grassTiles.push(pt);
+          if (t.visible && (pt.x + pt.y) % 2 === 0) {
+            cloverPositions.push(
+              { x: wx - 0.42, y: 0.34, z: wz + 0.31 },
+              { x: wx + 0.48, y: 0.38, z: wz - 0.28 }
+            );
+          }
+        } else if ((t.surface === 'water' || t.surface === 'electrified_water') && t.visible) {
+          for (let rIdx = 0; rIdx < 2; rIdx++) {
+            const ripple = new THREE.Mesh(waterRippleGeo, waterRippleMat);
+            const ox = rIdx === 0 ? -0.26 : 0.32;
+            const oz = rIdx === 0 ? -0.18 : 0.24;
+            ripple.position.set(wx + ox, style.y + 0.008, wz + oz);
+            ripple.userData = { phase: pt.x * 1.3 + pt.y * 2.1 + rIdx * 1.57 };
+            surfacesGroup.add(ripple);
+            waterRipples.push(ripple);
+          }
+          if (t.surface === 'electrified_water') {
+            for (const [sx, sz] of [
+              [-0.38, 0.25],
+              [0.36, -0.28],
+            ]) {
+              const spark = new THREE.Mesh(voltSparkGeo, voltSparkMat);
+              spark.position.set(wx + sx, 0.14, wz + sz);
+              spark.userData = { phase: pt.x * 2.7 + sx * 5 };
+              surfacesGroup.add(spark);
+              fireFlames.push(spark);
+            }
+          }
+        } else if (t.surface === 'oil' && t.visible) {
+          // 3 Glossy Bubbling Tar Blisters per Oil Slick Tile
+          for (const [bx, bz, sMult] of [
+            [-0.44, -0.32, 1.05],
+            [0.38, 0.28, 0.85],
+            [-0.06, 0.42, 0.72],
+          ]) {
+            const bubble = new THREE.Mesh(oilBubbleGeo, oilBubbleMat);
+            bubble.position.set(wx + bx, style.y + 0.004, wz + bz);
+            bubble.userData = { phase: pt.x * 1.9 + pt.y * 2.7 + bx * 6, baseScale: sMult };
+            surfacesGroup.add(bubble);
+            oilBubbles.push(bubble);
+          }
+        } else if (t.surface === 'bramble' && t.visible) {
+          for (const [ax, az, rotY] of [
+            [-0.22, -0.15, 0.55],
+            [0.24, 0.18, -0.85],
+          ]) {
+            const arch = new THREE.Mesh(brambleArchGeo, brambleArchMat);
+            arch.position.set(wx + ax, 0.02, wz + az);
+            arch.rotation.y = rotY;
+            surfacesGroup.add(arch);
+          }
+        } else if (t.surface === 'ice' && t.visible) {
+          for (const [ix, iz, tilt] of [
+            [-0.42, -0.34, 0.28],
+            [0.45, 0.3, -0.25],
+          ]) {
+            const shard = new THREE.Mesh(iceShardGeo, iceShardMat);
+            shard.position.set(wx + ix, 0.18, wz + iz);
+            shard.rotation.z = tilt;
+            shard.rotation.x = -tilt * 0.6;
+            surfacesGroup.add(shard);
+          }
+        } else if (t.surface === 'fire' && t.visible) {
           for (const [ox, oz] of [
             [-0.48, -0.36],
             [0.44, 0.34],
@@ -808,6 +1000,62 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
             fireFlames.push(flameGroup);
           }
         }
+      }
+
+      // Build Batched 3D Lush Grass Blades InstancedMesh across all explored grass tiles!
+      if (grassTiles.length > 0) {
+        const bladesPerTile = 38;
+        const totalBlades = grassTiles.length * bladesPerTile;
+        const grassInst = new THREE.InstancedMesh(grassBladeGeo, grassBladeMat, totalBlades);
+        grassInst.frustumCulled = false;
+        const dummy = new THREE.Object3D();
+        const bladePalette = [0x14532d, 0x166534, 0x15803d, 0x16a34a, 0x3f6212, 0x4d7c0f, 0x22c55e];
+
+        let bIdx = 0;
+        for (const gp of grassTiles) {
+          const { wx, wz } = gridToWorld(gp.x, gp.y);
+          const visDim = gs.tiles[gp.y][gp.x].visible ? 1.0 : 0.45;
+          for (let b = 0; b < bladesPerTile; b++) {
+            // Clustered tuft + golden-angle spiral distribution within organic patch radius
+            const r = 0.08 + Math.sqrt((b + 0.35) / bladesPerTile) * 1.08;
+            const theta = b * 2.39996 + gp.x * 1.7 + gp.y * 3.1;
+            const bx = wx + Math.cos(theta) * r;
+            const bz = wz + Math.sin(theta) * r;
+            const h = 0.22 + ((b * 7 + gp.x * 3 + gp.y * 5) % 7) * 0.055;
+            const wScale = 0.85 + (b % 4) * 0.2;
+
+            dummy.position.set(bx, 0.02, bz);
+            dummy.rotation.set(
+              Math.sin(theta * 1.9) * 0.16,
+              theta + (b % 5) * 0.45,
+              Math.cos(theta * 1.3) * 0.16
+            );
+            dummy.scale.set(wScale, h, 1.0);
+            dummy.updateMatrix();
+            grassInst.setMatrixAt(bIdx, dummy.matrix);
+
+            _color.setHex(bladePalette[(b + gp.x + gp.y) % bladePalette.length]).multiplyScalar(visDim);
+            grassInst.setColorAt(bIdx, _color);
+            bIdx++;
+          }
+        }
+        grassInst.instanceMatrix.needsUpdate = true;
+        if (grassInst.instanceColor) grassInst.instanceColor.needsUpdate = true;
+        surfacesGroup.add(grassInst);
+        grassInstRef = grassInst;
+      }
+
+      if (cloverPositions.length > 0) {
+        const cloverInst = new THREE.InstancedMesh(cloverBudGeo, cloverBudMat, cloverPositions.length);
+        cloverInst.frustumCulled = false;
+        cloverPositions.forEach((cp, idx) => {
+          _pos.set(cp.x, cp.y, cp.z);
+          _quat.identity();
+          _mat4.compose(_pos, _quat, _scale);
+          cloverInst.setMatrixAt(idx, _mat4);
+        });
+        cloverInst.instanceMatrix.needsUpdate = true;
+        surfacesGroup.add(cloverInst);
       }
     };
 
@@ -952,6 +1200,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
             attackAt: -10,
             attackTargetWx: wx,
             attackTargetWz: wz,
+            lastMoveKind: null,
           };
           enemyMap.set(enemy.id, entry);
         }
@@ -970,9 +1219,28 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         } else if (enemy.status.shocked > 0) {
           entry.handle.statusRing.visible = true;
           (entry.handle.statusRing.material as THREE.MeshBasicMaterial).color.setHex(0xfacc15);
+        } else if (enemy.status.poisoned > 0) {
+          entry.handle.statusRing.visible = true;
+          (entry.handle.statusRing.material as THREE.MeshBasicMaterial).color.setHex(0x4ade80);
+        } else if (enemy.status.oiled > 0) {
+          entry.handle.statusRing.visible = true;
+          (entry.handle.statusRing.material as THREE.MeshBasicMaterial).color.setHex(0xd97706);
         } else {
           entry.handle.statusRing.visible = false;
         }
+
+        // Toggle 3D Telegraph Warning Ring & Protective Ward Shield Dome
+        entry.handle.telegraphRing.visible = Boolean(enemy.telegraph);
+        if (enemy.telegraph) {
+          const tCol =
+            enemy.telegraph.element === 'fire'
+              ? 0xf97316
+              : enemy.telegraph.element === 'lightning'
+                ? 0xfacc15
+                : 0xef4444;
+          (entry.handle.telegraphRing.material as THREE.MeshBasicMaterial).color.setHex(tCol);
+        }
+        entry.handle.shieldAura.visible = enemy.status.shield > 0;
       }
 
       for (const [id, entry] of Array.from(enemyMap.entries())) {
@@ -1004,22 +1272,31 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         if (hb) raycastTargets.push(hb);
       }
 
-      // Update Enemy Telegraph InstancedMesh
+      // Update Color-Coded Enemy Telegraph InstancedMesh
       let telIdx = 0;
       for (const enemy of gs.enemies) {
         if (enemy.hp <= 0 || !enemy.telegraph) continue;
+        const telHex =
+          enemy.telegraph.element === 'fire'
+            ? 0xf97316
+            : enemy.telegraph.element === 'lightning'
+              ? 0xfacc15
+              : 0xef4444;
         for (const pt of enemy.telegraph.tiles) {
-          if (telIdx >= 48) break;
+          if (telIdx >= 96) break;
           if (!gs.tiles[pt.y]?.[pt.x]?.visible) continue;
           const { wx, wz } = gridToWorld(pt.x, pt.y);
-          _pos.set(wx, 0.03, wz);
+          _pos.set(wx, 0.032, wz);
           _quat.identity();
           _mat4.compose(_pos, _quat, _scale);
-          telegraphInst.setMatrixAt(telIdx++, _mat4);
+          telegraphInst.setMatrixAt(telIdx, _mat4);
+          telegraphInst.setColorAt(telIdx, _color.setHex(telHex));
+          telIdx++;
         }
       }
       telegraphInst.count = telIdx;
       telegraphInst.instanceMatrix.needsUpdate = true;
+      if (telegraphInst.instanceColor) telegraphInst.instanceColor.needsUpdate = true;
 
       // Update Spell Range InstancedMesh & First-Person Catalyst Orb Color
       let rangeIdx = 0;
@@ -1108,27 +1385,31 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
               eEntry.attackAt = nowSec;
               eEntry.attackTargetWx = wx;
               eEntry.attackTargetWz = wz;
+              eEntry.lastMoveKind = ev.enemyMoveKind ?? null;
             }
-            spawnBurst3D(wx, 1.15, wz, ev.color, 10, 0.9);
+            spawnBurst3D(wx, 1.15, wz, ev.color, 12, 0.95);
           } else {
             spawnBurst3D(wx, 1.05, wz, ev.color, 9, 0.9);
           }
         } else if (ev.kind === 'projectile' && ev.fromX !== undefined && ev.fromY !== undefined) {
-          anim.spellCastAt = nowSec;
+          const isEnemyProj = ev.actor === 'enemy';
+          if (!isEnemyProj) {
+            anim.spellCastAt = nowSec;
+          }
           const pSlot = projectiles.find((p) => !p.active) ?? projectiles[0];
           const slotIdx = projectiles.indexOf(pSlot);
           const startW = gridToWorld(ev.fromX, ev.fromY);
           const rightX = Math.cos(anim.yaw);
           const rightZ = -Math.sin(anim.yaw);
           pSlot.active = true;
-          pSlot.fromX = startW.wx - rightX * 0.35;
-          pSlot.fromY = EYE_HEIGHT - 0.22;
-          pSlot.fromZ = startW.wz - rightZ * 0.35;
+          pSlot.fromX = isEnemyProj ? startW.wx : startW.wx - rightX * 0.35;
+          pSlot.fromY = isEnemyProj ? 1.18 : EYE_HEIGHT - 0.22;
+          pSlot.fromZ = isEnemyProj ? startW.wz : startW.wz - rightZ * 0.35;
           pSlot.toX = wx;
-          pSlot.toY = 0.85;
+          pSlot.toY = isEnemyProj ? 1.05 : 0.85;
           pSlot.toZ = wz;
           pSlot.bornAt = nowSec;
-          pSlot.duration = 0.24;
+          pSlot.duration = isEnemyProj ? 0.28 : 0.24;
           (projMeshes[slotIdx].material as THREE.MeshBasicMaterial).color.set(ev.color);
           projMeshes[slotIdx].visible = true;
         } else if (ev.kind === 'combo' || ev.kind === 'burst' || ev.kind === 'death' || ev.kind === 'lightning_chain') {
@@ -1181,7 +1462,11 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
           else if (t.terrain === 'stairs') ctx.fillStyle = '#e59a38';
           else if (t.terrain === 'shrine') ctx.fillStyle = '#38bdf8';
           else if (t.surface === 'fire') ctx.fillStyle = '#f97316';
-          else if (t.surface === 'water' || t.surface === 'electrified_water') ctx.fillStyle = '#0284c7';
+          else if (t.surface === 'grass') ctx.fillStyle = '#22c55e';
+          else if (t.surface === 'oil') ctx.fillStyle = '#a855f7';
+          else if (t.surface === 'water' || t.surface === 'electrified_water') ctx.fillStyle = '#0ea5e9';
+          else if (t.surface === 'bramble') ctx.fillStyle = '#65a30d';
+          else if (t.surface === 'ice') ctx.fillStyle = '#7dd3fc';
           else ctx.fillStyle = t.visible ? '#4c566a' : '#232834';
           ctx.fillRect(tx * scale, ty * scale, scale, scale);
         }
@@ -1553,7 +1838,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         compEntry.handle.setFlash((hitFlashUntilRef.current.get('companion') ?? 0) > nowSec);
       }
 
-      // 4. Enemies 3D Glide, Archetype-Specific Attack Animations, Telegraph Windups & HP Billboards
+      // 4. Enemies 3D Glide, Multi-Move Articulated Limb Choreography, Telegraph Runes & HP Billboards
       for (const enemy of gs.enemies) {
         const entry = enemyMap.get(enemy.id);
         if (!entry || !entry.handle.group.visible) continue;
@@ -1562,49 +1847,164 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         entry.wz += (eTarget.wz - entry.wz) * dampMed;
 
         const eAtkElapsed = nowSec - entry.attackAt;
-        const eAtkP = eAtkElapsed >= 0 && eAtkElapsed < 0.44 ? eAtkElapsed / 0.44 : 0;
+        const eAtkP = eAtkElapsed >= 0 && eAtkElapsed < 0.48 ? eAtkElapsed / 0.48 : 0;
         const eLunge = eAtkP > 0 ? Math.sin(eAtkP * Math.PI) : 0;
+        const move = entry.lastMoveKind;
 
-        const renderEx = THREE.MathUtils.lerp(entry.wx, entry.attackTargetWx, eLunge * 0.42);
-        const renderEz = THREE.MathUtils.lerp(entry.wz, entry.attackTargetWz, eLunge * 0.42);
+        const isRangedOrSelfMove =
+          move === 'venom_spit' ||
+          move === 'pitch_vial' ||
+          move === 'immolation_ward' ||
+          move === 'magma_hurl' ||
+          move === 'stone_bulwark' ||
+          move === 'static_discharge' ||
+          move === 'phase_blink' ||
+          move === 'hellfire_volley' ||
+          move === 'dread_command';
+
+        const lungeFactor = isRangedOrSelfMove ? 0.08 : move === 'raking_pounce' ? 0.62 : 0.42;
+        const renderEx = THREE.MathUtils.lerp(entry.wx, entry.attackTargetWx, eLunge * lungeFactor);
+        const renderEz = THREE.MathUtils.lerp(entry.wz, entry.attackTargetWz, eLunge * lungeFactor);
+        const pounceArcY = move === 'raking_pounce' ? eLunge * 0.75 : 0;
         const bob = Math.sin(nowSec * 3.1 + enemy.x) * 0.032;
 
-        entry.handle.group.position.set(renderEx, Math.max(0, bob), renderEz);
+        entry.handle.group.position.set(renderEx, Math.max(0, bob) + pounceArcY, renderEz);
         entry.handle.group.lookAt(anim.wx, 0, anim.wz);
+        if (move === 'tail_whip' && eAtkP > 0) {
+          entry.handle.group.rotation.y += eAtkP * Math.PI * 2;
+        }
+        if (move === 'phase_blink' && eAtkP > 0) {
+          const blinkScale = 1 - Math.sin(eAtkP * Math.PI) * 0.45;
+          entry.handle.group.scale.set(blinkScale, 1 + (1 - blinkScale) * 0.6, blinkScale);
+        } else {
+          entry.handle.group.scale.setScalar(1);
+        }
         entry.handle.setFlash((hitFlashUntilRef.current.get(enemy.id) ?? 0) > nowSec);
 
-        // Archetype-specific articulated limb / jaw / weapon choreography
+        if (entry.handle.telegraphRing.visible) {
+          entry.handle.telegraphRing.rotation.z = nowSec * 2.6;
+          entry.handle.telegraphRing.scale.setScalar(0.95 + Math.sin(nowSec * 9) * 0.08);
+        }
+        if (entry.handle.shieldAura.visible) {
+          entry.handle.shieldAura.rotation.y = nowSec * 1.4;
+          entry.handle.shieldAura.rotation.x = Math.sin(nowSec * 1.8) * 0.25;
+        }
+
+        const { animPart, secondaryPart, headPivot, leftArm, rightArm, tailOrWings } = entry.handle;
+
+        // Multi-move articulated 3D choreography per archetype
         if (enemy.archetype === 'mire_stalker') {
-          entry.handle.animPart.position.z = 0.42 + eLunge * 0.24;
-          if (entry.handle.secondaryPart) {
-            entry.handle.secondaryPart.rotation.x = eAtkP > 0 && eAtkP < 0.45 ? 0.58 : Math.abs(Math.sin(nowSec * 3)) * 0.08;
+          const isSpit = move === 'venom_spit' && eAtkP > 0;
+          const isPounce = move === 'raking_pounce' && eAtkP > 0;
+          animPart.position.z = 0.44 + (isSpit ? -eLunge * 0.14 : eLunge * 0.26);
+          if (secondaryPart) {
+            secondaryPart.rotation.x =
+              eAtkP > 0 ? 0.68 * eLunge : Math.abs(Math.sin(nowSec * 3.1)) * 0.09;
+          }
+          // Flare cobra neck frills wide during venom spit or pounce!
+          const frillFlare = isSpit || isPounce ? eLunge * 0.65 : Math.sin(nowSec * 2.6) * 0.08;
+          if (leftArm) leftArm.rotation.y = -frillFlare;
+          if (rightArm) rightArm.rotation.y = frillFlare;
+          if (tailOrWings) {
+            tailOrWings.rotation.y =
+              move === 'tail_whip' && eAtkP > 0
+                ? Math.sin(eAtkP * Math.PI * 2) * 0.95
+                : Math.sin(nowSec * 4.2 + enemy.y) * 0.24;
           }
         } else if (enemy.archetype === 'cinder_cultist') {
-          const raise = enemy.telegraph ? 0.32 + Math.sin(nowSec * 10) * 0.06 : eLunge * 0.48;
-          entry.handle.animPart.position.y = 0.92 + raise;
-          entry.handle.animPart.rotation.x = -eLunge * 0.85;
-        } else if (enemy.archetype === 'basalt_golem') {
-          if (enemy.telegraph) {
-            entry.handle.animPart.rotation.x = -1.25 + Math.sin(nowSec * 14) * 0.08;
-          } else if (eAtkP > 0) {
-            entry.handle.animPart.rotation.x = eAtkP < 0.35 ? -1.25 * (eAtkP / 0.35) : -1.25 + 2.15 * ((eAtkP - 0.35) / 0.65);
+          if (tailOrWings) {
+            tailOrWings.rotation.z = nowSec * (enemy.telegraph ? 4.2 : 1.2);
+          }
+          if (move === 'pitch_vial' && eAtkP > 0 && leftArm) {
+            // Left hand hurls Alchemical Pitch Vial forward-upward
+            leftArm.rotation.x = -eLunge * 1.35;
+            leftArm.position.y = 1.06 + eLunge * 0.28;
+            animPart.rotation.x = eLunge * 0.25;
+          } else if (move === 'immolation_ward' && eAtkP > 0) {
+            animPart.position.y = 1.02 + eLunge * 0.36;
+            animPart.rotation.z = -eLunge * 0.55;
+            if (leftArm) leftArm.rotation.z = eLunge * 0.55;
           } else {
-            entry.handle.animPart.rotation.x = Math.sin(nowSec * 2.4) * 0.08;
+            const raise = enemy.telegraph ? 0.34 + Math.sin(nowSec * 10) * 0.06 : eLunge * 0.48;
+            animPart.position.y = 1.02 + raise;
+            animPart.rotation.x = -eLunge * 0.85;
+            animPart.rotation.z = 0;
+            if (leftArm) {
+              leftArm.position.y = 1.06 + Math.sin(nowSec * 2.8) * 0.03;
+              leftArm.rotation.set(Math.sin(nowSec * 2.4) * 0.08, 0, 0);
+            }
+          }
+        } else if (enemy.archetype === 'basalt_golem') {
+          if (secondaryPart) {
+            secondaryPart.rotation.y = nowSec * 2.2;
+            secondaryPart.rotation.x = nowSec * 1.5;
+          }
+          if (enemy.telegraph) {
+            if (enemy.telegraph.kind === 'fissure' && rightArm && leftArm) {
+              animPart.rotation.x = 0;
+              rightArm.rotation.x = -1.55 + Math.sin(nowSec * 14) * 0.1;
+              leftArm.rotation.x = 0.35;
+            } else {
+              animPart.rotation.x = -1.28 + Math.sin(nowSec * 14) * 0.08;
+              if (leftArm) leftArm.rotation.set(0, 0, 0);
+              if (rightArm) rightArm.rotation.set(0, 0, 0);
+            }
+          } else if (eAtkP > 0) {
+            if (move === 'magma_hurl' && rightArm) {
+              rightArm.rotation.x = eAtkP < 0.35 ? -1.6 * (eAtkP / 0.35) : -1.6 + 2.5 * ((eAtkP - 0.35) / 0.65);
+            } else if (move === 'stone_bulwark' && leftArm && rightArm) {
+              leftArm.rotation.z = -eLunge * 0.62;
+              rightArm.rotation.z = eLunge * 0.62;
+              animPart.rotation.x = -eLunge * 0.45;
+            } else {
+              animPart.rotation.x =
+                eAtkP < 0.35 ? -1.25 * (eAtkP / 0.35) : -1.25 + 2.15 * ((eAtkP - 0.35) / 0.65);
+            }
+          } else {
+            animPart.rotation.x = Math.sin(nowSec * 2.4) * 0.08;
+            if (leftArm) leftArm.rotation.set(0, 0, enemy.status.shield > 0 ? -0.28 : 0);
+            if (rightArm) rightArm.rotation.set(0, 0, enemy.status.shield > 0 ? 0.28 : 0);
           }
         } else if (enemy.archetype === 'voltaic_wisp') {
-          const wSpin = enemy.telegraph || eAtkP > 0 ? 7.5 : 2.4;
-          entry.handle.animPart.rotation.y += dt * wSpin;
-          if (entry.handle.secondaryPart) {
-            entry.handle.secondaryPart.rotation.x -= dt * wSpin * 1.3;
+          const wSpin = enemy.telegraph || eAtkP > 0 ? 8.2 : 2.5;
+          animPart.rotation.y += dt * wSpin;
+          if (secondaryPart) {
+            secondaryPart.rotation.x -= dt * wSpin * 1.35;
           }
+          // Articulate 4 Storm-Crystal Conductor Wings
+          const converge = enemy.telegraph ? 0.62 : move === 'static_discharge' && eAtkP > 0 ? -0.58 * eLunge : Math.sin(nowSec * 3.5) * 0.12;
+          if (leftArm) leftArm.rotation.y = converge;
+          if (rightArm) rightArm.rotation.y = -converge;
         } else if (enemy.archetype === 'obsidian_warden') {
+          const enragedMult = enemy.aiPosture === 'enraged' ? 2.4 : 1.0;
+          if (tailOrWings) {
+            tailOrWings.rotation.z = nowSec * 1.2 * enragedMult;
+          }
+          if (headPivot) {
+            headPivot.rotation.x = enemy.telegraph ? -0.18 : 0;
+          }
           if (enemy.telegraph) {
-            entry.handle.animPart.rotation.x = -1.05 + Math.sin(nowSec * 12) * 0.08;
+            animPart.rotation.x = -1.15 + Math.sin(nowSec * 12) * 0.08;
+            if (leftArm) leftArm.position.z = 0.28;
           } else if (eAtkP > 0) {
-            entry.handle.animPart.rotation.x = eAtkP < 0.3 ? -1.1 * (eAtkP / 0.3) : -1.1 + 2.35 * Math.sin(((eAtkP - 0.3) / 0.7) * Math.PI);
-            entry.handle.animPart.rotation.z = -eLunge * 0.52;
+            if (move === 'dread_command' && leftArm) {
+              leftArm.position.z = 0.28 + eLunge * 0.36;
+              leftArm.rotation.y = eLunge * 0.35;
+              animPart.rotation.x = -eLunge * 0.65;
+            } else if (move === 'abyssal_cleave') {
+              animPart.rotation.z = (0.5 - eAtkP) * 2.4;
+              animPart.rotation.x = -0.55 - eLunge * 0.45;
+            } else {
+              animPart.rotation.x =
+                eAtkP < 0.3 ? -1.1 * (eAtkP / 0.3) : -1.1 + 2.35 * Math.sin(((eAtkP - 0.3) / 0.7) * Math.PI);
+              animPart.rotation.z = -eLunge * 0.52;
+            }
           } else {
-            entry.handle.animPart.rotation.set(Math.sin(nowSec * 2) * 0.06, 0, 0);
+            animPart.rotation.set(Math.sin(nowSec * 2) * 0.06, 0, 0);
+            if (leftArm) {
+              leftArm.position.z = enemy.status.shield > 0 ? 0.42 : 0.28;
+              leftArm.rotation.set(0, enemy.status.shield > 0 ? 0.28 : 0, 0);
+            }
           }
         }
 
@@ -1627,7 +2027,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         g.handle.group.scale.setScalar(Math.max(0.05, 1 - t * 0.42));
       }
 
-      // 5. Shrine Helix, Loot Presentation Spin, Fire Plumes & Sconce Lights
+      // 5. Shrine Helix, Loot Spin, 3D Grass Wind Sway, Water Ripples, Oil Bubbles & Fire Plumes
       if (shrineHandle && shrineHandle.group.visible) {
         shrineHandle.helixGroup.rotation.y = nowSec * 1.4;
         shrineHandle.helixGroup.position.y = 1.68 + Math.sin(nowSec * 2.4) * 0.08;
@@ -1640,6 +2040,22 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
           bob.rotation.y = nowSec * 1.6;
           bob.position.y = 0.36 + Math.sin(nowSec * 3.1 + lEntry.gx) * 0.055;
         }
+      }
+
+      grassUniforms.uGrassTime.value = nowSec;
+
+      for (const rip of waterRipples) {
+        const ph = (rip.userData.phase as number) || 0;
+        const cycle = (nowSec * 0.65 + ph) % 1;
+        const s = 0.45 + cycle * 1.35;
+        rip.scale.set(s, s, 1);
+      }
+
+      for (const bub of oilBubbles) {
+        const ph = (bub.userData.phase as number) || 0;
+        const baseS = (bub.userData.baseScale as number) || 1;
+        const swell = baseS * (0.72 + Math.abs(Math.sin(nowSec * 2.2 + ph)) * 0.58);
+        bub.scale.set(swell, swell * 1.15, swell);
       }
 
       for (const f of fireFlames) {
@@ -1823,6 +2239,26 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
       floorMat.dispose();
       ceilingMat.dispose();
       pillarMat.dispose();
+      surfacePlaneGeo.dispose();
+      fireTongueGeo.dispose();
+      fireCoreGeo.dispose();
+      grassBladeGeo.dispose();
+      grassBladeMat.dispose();
+      cloverBudGeo.dispose();
+      cloverBudMat.dispose();
+      waterRippleGeo.dispose();
+      waterRippleMat.dispose();
+      voltSparkGeo.dispose();
+      voltSparkMat.dispose();
+      oilBubbleGeo.dispose();
+      oilBubbleMat.dispose();
+      brambleArchGeo.dispose();
+      brambleArchMat.dispose();
+      iceShardGeo.dispose();
+      iceShardMat.dispose();
+      for (const sm of Object.values(surfaceMaterials)) {
+        sm.dispose();
+      }
       renderer.dispose();
       if (domEl.parentElement === container) {
         container.removeChild(domEl);

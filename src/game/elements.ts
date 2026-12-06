@@ -123,21 +123,21 @@ export function applyElementToTile(
       };
     }
 
-    if (current === 'bramble') {
-      const vines = floodFillSurface(tiles, x, y, ['bramble'], 12);
-      for (const pt of vines) {
+    if (current === 'bramble' || current === 'grass') {
+      const flora = floodFillSurface(tiles, x, y, ['bramble', 'grass'], 14);
+      for (const pt of flora) {
         tiles[pt.y][pt.x].surface = 'fire';
         tiles[pt.y][pt.x].surfaceTimer = 4;
       }
       return {
-        reactionName: 'WILDFIRE',
-        affectedTiles: vines,
-        bonusDamage: 10,
+        reactionName: current === 'grass' ? 'BRUSHFIRE' : 'WILDFIRE',
+        affectedTiles: flora,
+        bonusDamage: current === 'grass' ? 9 : 10,
         damageElement: 'fire',
         applyStatus: 'burning',
         statusDuration: 3,
         color: '#f97316',
-        description: `Dry brambles burst into flames across ${vines.length} tiles!`,
+        description: `Crypt ${current === 'grass' ? 'grass' : 'brambles'} burst into flames across ${flora.length} tiles!`,
       };
     }
 
@@ -205,6 +205,24 @@ export function applyElementToTile(
         damageElement: 'frost',
         color: '#bae6fd',
         description: `Quenched fire into high-pressure thermal shock steam!`,
+      };
+    }
+
+    if (current === 'grass') {
+      const patch = floodFillSurface(tiles, x, y, ['grass'], 10);
+      for (const pt of patch) {
+        tiles[pt.y][pt.x].surface = 'ice';
+        tiles[pt.y][pt.x].surfaceTimer = 5;
+      }
+      return {
+        reactionName: 'HOARFROST SNAP',
+        affectedTiles: patch,
+        bonusDamage: 9,
+        damageElement: 'frost',
+        applyStatus: 'frozen',
+        statusDuration: 1,
+        color: '#7dd3fc',
+        description: `Dew-soaked grass flash-froze across ${patch.length} tiles!`,
       };
     }
 
@@ -355,7 +373,7 @@ export function tickEnvironmentSurfaces(tiles: Tile[][]): void {
         for (const [nx, ny] of neighbors) {
           if (inBounds(tiles, nx, ny)) {
             const nt = tiles[ny][nx];
-            if (nt.surface === 'oil' || nt.surface === 'bramble') {
+            if (nt.surface === 'oil' || nt.surface === 'bramble' || nt.surface === 'grass') {
               igniteQueue.push({ x: nx, y: ny });
             }
           }
@@ -377,7 +395,7 @@ export function tickEnvironmentSurfaces(tiles: Tile[][]): void {
 
   for (const pt of igniteQueue) {
     const t = tiles[pt.y][pt.x];
-    if (t.surface === 'oil' || t.surface === 'bramble') {
+    if (t.surface === 'oil' || t.surface === 'bramble' || t.surface === 'grass') {
       t.surface = 'fire';
       t.surfaceTimer = 4;
     }

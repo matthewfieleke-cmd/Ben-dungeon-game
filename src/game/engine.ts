@@ -20,6 +20,7 @@ import { canUnlockSkill, computeSkillModifiers, SKILL_TREE, SPELL_DEFINITIONS } 
 import { createStarterEquipment, generateConsumable, generateEquipment, sumEquipmentStats } from './loot';
 import { FACING_DELTAS, rotateFacing } from './firstPerson';
 import { getWeaponArchetype, getWeaponEnchantment, WEAPON_SPECS } from './weapons';
+import { runTacticalEnemyTurns } from './enemyAi';
 
 export interface DerivedHeroStats {
   maxHp: number;
@@ -531,6 +532,15 @@ function damageHero(state: GameState, rawDamage: number, element: ElementType, s
   }
 
   let dmg = rawDamage;
+  if (element === 'fire' && state.hero.status.oiled > 0) {
+    dmg = Math.round(dmg * 1.45);
+    state.hero.status.oiled = 0;
+    state.hero.status.burning = Math.max(state.hero.status.burning, 2);
+    pushLog(state, 'Pitch-coated armor ignited in a burst of flame!', 'combo');
+  }
+  if (state.hero.status.shocked > 0) {
+    dmg = Math.round(dmg * 1.15);
+  }
   if (element === 'fire' && skillMods.fireHazardResist > 0) {
     dmg = Math.round(dmg * (1 - skillMods.fireHazardResist));
   }
@@ -1129,240 +1139,13 @@ function runEnemyTurns(
   rng: ReturnType<typeof createRng>,
   occupied: Set<string>
 ) {
-  let concurrentAttackers = 0;
-  const maxConcurrentAttackers = 3;
-
-  for (const enemy of state.enemies) {
-    if (enemy.hp <= 0 || state.isDead) continue;
-
-    // Status DoT ticks
-    if (enemy.status.burning > 0) {
-      enemy.status.burning -= 1;
-      damageEnemy(state, enemy, 5, 'fire', activeChicken, rng, false);
-      if (enemy.hp <= 0) continue;
-    }
-    if (enemy.status.poisoned > 0) {
-      enemy.status.poisoned -= 1;
-      damageEnemy(state, enemy, 4, 'poison', activeChicken, rng, false);
-      if (enemy.hp <= 0) continue;
-    }
-    if (enemy.status.shocked > 0) enemy.status.shocked -= 1;
-    if (enemy.status.oiled > 0) enemy.status.oiled -= 1;
-
-    if (enemy.status.frozen > 0) {
-      enemy.status.frozen -= 1;
-      enemy.telegraph = null;
-      continue; // Frozen skips turn!
-    }
-
-    if (enemy.cooldown > 0) enemy.cooldown -= 1;
-
-    // Execute queued telegraph first!
-    if (enemy.telegraph) {
-      const tel = enemy.telegraph;
-      enemy.telegraph = null;
-
-      const focusPt = tel.tiles[0] ?? { x: state.hero.x, y: state.hero.y };
-      pushVisual(state, {
-        kind: 'slash',
-        fromX: enemy.x,
-        fromY: enemy.y,
-        x: focusPt.x,
-        y: focusPt.y,
-        color: tel.element === 'fire' ? '#ef5b25' : tel.element === 'lightning' ? '#facc15' : '#ef4444',
-        element: tel.element,
-        actor: 'enemy',
-        actorId: enemy.id,
-      });
-
-      for (const pt of tel.tiles) {
-        pushVisual(state, { kind: 'burst', x: pt.x, y: pt.y, color: tel.element === 'fire' ? '#ef5b25' : '#facc15', element: tel.element });
-        if (tel.element === 'fire' || tel.element === 'lightning') {
-          applyElementToTile(state.tiles, pt.x, pt.y, tel.element);
-        }
-        if (state.hero.x === pt.x && state.hero.y === pt.y) {
-          damageHero(state, tel.damage, tel.element, enemy.name, activeChicken, rng);
-        }
-        if (state.companion && state.companion.hp > 0 && state.companion.x === pt.x && state.companion.y === pt.y) {
-          damageCompanion(state, Math.round(tel.damage * 0.7), tel.element, enemy.name, activeChicken);
-        }
-      }
-      enemy.cooldown = enemy.isBoss ? 2 : 3;
-      continue;
-    }
-
-    // Only act if player is within detection range (9 tiles) or enemy is visible
-    const distToHero = Math.hypot(state.hero.x - enemy.x, state.hero.y - enemy.y);
-    if (distToHero > 9 && !state.tiles[enemy.y][enemy.x].visible) continue;
-
-    const adjHero = Math.max(Math.abs(state.hero.x - enemy.x), Math.abs(state.hero.y - enemy.y)) <= 1;
-
-    // Archetype 1: Basalt Golem — Heavy Armored Charger with 1-turn 3x3 Slam Telegraph
-    if (enemy.archetype === 'basalt_golem') {
-      if (adjHero && enemy.cooldown === 0) {
-        const slamTiles: Point[] = [];
-        for (let dy = -1; dy <= 1; dy++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            const nx = enemy.x + dx;
-            const ny = enemy.y + dy;
-            if ((dx !== 0 || dy !== 0) && inBounds(state.tiles, nx, ny) && state.tiles[ny][nx].terrain !== 'wall') {
-              slamTiles.push({ x: nx, y: ny });
-            }
-          }
-        }
-        enemy.telegraph = {
-          kind: 'slam',
-          tiles: slamTiles,
-          element: 'physical',
-          damage: Math.round(enemy.atk * 1.45),
-        };
-        pushLog(state, `${enemy.name} raises its stone fists! Step out of the red slam zone!`, 'danger');
-        continue;
-      }
-      // Slow move every turn toward hero
-      const step = stepTowards(state, enemy, state.hero, occupied);
-      if (step) {
-        occupied.delete(`${enemy.x},${enemy.y}`);
-        enemy.x = step.x;
-        enemy.y = step.y;
-        occupied.add(`${enemy.x},${enemy.y}`);
-      }
-      continue;
-    }
-
-    // Archetype 2: Cinder Cultist — Ranged Kiter that maintains distance and telegraphs Firebolt
-    if (enemy.archetype === 'cinder_cultist') {
-      if (distToHero <= 5.5 && enemy.cooldown === 0 && state.tiles[enemy.y][enemy.x].visible) {
-        // Telegraph a 2-tile splash centered on hero's current spot
-        enemy.telegraph = {
-          kind: 'firebolt',
-          tiles: [{ x: state.hero.x, y: state.hero.y }],
-          element: 'fire',
-          damage: Math.round(enemy.atk * 1.25),
-        };
-        pushLog(state, `${enemy.name} channels a Cinder Bolt at your tile!`, 'danger');
-        continue;
-      }
-      if (distToHero < 2.6) {
-        // Kite away from hero
-        const away: Point = { x: enemy.x + Math.sign(enemy.x - state.hero.x), y: enemy.y + Math.sign(enemy.y - state.hero.y) };
-        const step = stepTowards(state, enemy, away, occupied);
-        if (step) {
-          occupied.delete(`${enemy.x},${enemy.y}`);
-          enemy.x = step.x;
-          enemy.y = step.y;
-          occupied.add(`${enemy.x},${enemy.y}`);
-          continue;
-        }
-      }
-      if (distToHero > 4.5) {
-        const step = stepTowards(state, enemy, state.hero, occupied);
-        if (step) {
-          occupied.delete(`${enemy.x},${enemy.y}`);
-          enemy.x = step.x;
-          enemy.y = step.y;
-          occupied.add(`${enemy.x},${enemy.y}`);
-        }
-      }
-      continue;
-    }
-
-    // Archetype 3: Voltaic Wisp — Flanker/Orbiter that darts and telegraphs shock arcs
-    if (enemy.archetype === 'voltaic_wisp') {
-      if (distToHero <= 3.5 && enemy.cooldown === 0 && state.tiles[enemy.y][enemy.x].visible) {
-        enemy.telegraph = {
-          kind: 'shock_arc',
-          tiles: [
-            { x: state.hero.x, y: state.hero.y },
-            ...(inBounds(state.tiles, state.hero.x + 1, state.hero.y) && state.tiles[state.hero.y][state.hero.x + 1].terrain !== 'wall'
-              ? [{ x: state.hero.x + 1, y: state.hero.y }]
-              : []),
-          ],
-          element: 'lightning',
-          damage: Math.round(enemy.atk * 1.15),
-        };
-        continue;
-      }
-      // Orbit/flank step
-      const flankTarget = {
-        x: state.hero.x + (rng.chance(0.5) ? 2 : -2),
-        y: state.hero.y + (rng.chance(0.5) ? 1 : -1),
-      };
-      const step = stepTowards(state, enemy, flankTarget, occupied);
-      if (step) {
-        occupied.delete(`${enemy.x},${enemy.y}`);
-        enemy.x = step.x;
-        enemy.y = step.y;
-        occupied.add(`${enemy.x},${enemy.y}`);
-      }
-      continue;
-    }
-
-    // Archetype 4: Obsidian Warden (Boss) — Multi-tile Elemental Cross Telegraph + Heavy Melee
-    if (enemy.archetype === 'obsidian_warden') {
-      if (distToHero <= 5 && enemy.cooldown === 0) {
-        const cross: Point[] = [];
-        for (let r = -2; r <= 2; r++) {
-          const p1 = { x: state.hero.x + r, y: state.hero.y };
-          const p2 = { x: state.hero.x, y: state.hero.y + r };
-          for (const p of [p1, p2]) {
-            if (inBounds(state.tiles, p.x, p.y) && state.tiles[p.y][p.x].terrain !== 'wall') {
-              if (!cross.some((c) => c.x === p.x && c.y === p.y)) cross.push(p);
-            }
-          }
-        }
-        enemy.telegraph = {
-          kind: 'nova',
-          tiles: cross,
-          element: 'fire',
-          damage: Math.round(enemy.atk * 1.35),
-        };
-        pushLog(state, `${enemy.name} ignites a Ruin Cross! Evade the telegraphed tiles!`, 'danger');
-        continue;
-      }
-    }
-
-    const adjComp =
-      state.companion &&
-      state.companion.hp > 0 &&
-      Math.max(Math.abs(state.companion.x - enemy.x), Math.abs(state.companion.y - enemy.y)) <= 1;
-
-    if (adjHero && concurrentAttackers < maxConcurrentAttackers) {
-      concurrentAttackers += 1;
-      pushVisual(state, {
-        kind: 'slash',
-        fromX: enemy.x,
-        fromY: enemy.y,
-        x: state.hero.x,
-        y: state.hero.y,
-        color: '#ef4444',
-        actor: 'enemy',
-        actorId: enemy.id,
-      });
-      damageHero(state, enemy.atk, 'physical', enemy.name, activeChicken, rng);
-    } else if (adjComp && concurrentAttackers < maxConcurrentAttackers) {
-      concurrentAttackers += 1;
-      pushVisual(state, {
-        kind: 'slash',
-        fromX: enemy.x,
-        fromY: enemy.y,
-        x: state.companion!.x,
-        y: state.companion!.y,
-        color: '#fb7185',
-        actor: 'enemy',
-        actorId: enemy.id,
-      });
-      damageCompanion(state, Math.round(enemy.atk * 0.8), 'physical', enemy.name, activeChicken);
-    } else if (!adjHero) {
-      const step = stepTowards(state, enemy, state.hero, occupied);
-      if (step) {
-        occupied.delete(`${enemy.x},${enemy.y}`);
-        enemy.x = step.x;
-        enemy.y = step.y;
-        occupied.add(`${enemy.x},${enemy.y}`);
-      }
-    }
-  }
+  runTacticalEnemyTurns(state, activeChicken, rng, occupied, {
+    damageEnemy,
+    damageHero,
+    damageCompanion,
+    pushLog,
+    pushVisual,
+  });
 }
 
 function finishTurn(
@@ -1402,6 +1185,16 @@ function finishTurn(
     } else if (heroTile.surface === 'electrified_water') {
       damageHero(state, 7, 'lightning', 'Electrified Water', activeChicken, rng);
     }
+    if (!state.isDead && state.hero.status.burning > 0) {
+      state.hero.status.burning -= 1;
+      damageHero(state, 4, 'fire', 'Burning Debuff', activeChicken, rng);
+    }
+    if (!state.isDead && state.hero.status.poisoned > 0) {
+      state.hero.status.poisoned -= 1;
+      damageHero(state, 3, 'poison', 'Venom Toxin', activeChicken, rng);
+    }
+    if (state.hero.status.shocked > 0) state.hero.status.shocked -= 1;
+    if (state.hero.status.oiled > 0) state.hero.status.oiled -= 1;
   }
 
   if (state.companion && state.companion.hp > 0 && !state.isDead) {

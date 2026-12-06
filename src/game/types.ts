@@ -6,6 +6,7 @@ export type ElementType = 'fire' | 'frost' | 'lightning' | 'poison' | 'oil' | 'p
 
 export type SurfaceType =
   | 'none'
+  | 'grass'
   | 'water'
   | 'oil'
   | 'fire'
@@ -80,8 +81,33 @@ export type EnemyArchetype =
   | 'voltaic_wisp'
   | 'obsidian_warden';
 
+export type EnemyAiPosture = 'stalk' | 'engage' | 'flank' | 'kite' | 'fortify' | 'enraged';
+
+export type EnemyMoveKind =
+  | 'savage_bite'
+  | 'raking_pounce'
+  | 'venom_spit'
+  | 'tail_whip'
+  | 'cinder_bolt'
+  | 'pitch_vial'
+  | 'immolation_ward'
+  | 'ritual_dagger'
+  | 'seismic_slam'
+  | 'fissure_wave'
+  | 'magma_hurl'
+  | 'stone_bulwark'
+  | 'arc_lance'
+  | 'static_discharge'
+  | 'phase_blink'
+  | 'ruin_cross'
+  | 'abyssal_cleave'
+  | 'hellfire_volley'
+  | 'dread_command';
+
 export interface EnemyTelegraph {
-  kind: 'slam' | 'firebolt' | 'nova' | 'shock_arc';
+  kind: 'slam' | 'firebolt' | 'nova' | 'shock_arc' | 'fissure';
+  moveId?: EnemyMoveKind;
+  moveName?: string;
   tiles: Point[];
   element: ElementType;
   damage: number;
@@ -112,6 +138,10 @@ export interface Enemy {
   telegraph: EnemyTelegraph | null;
   cooldown: number;
   lastHitTurn: number;
+  aiPosture?: EnemyAiPosture;
+  abilityCooldowns?: Partial<Record<EnemyMoveKind, number>>;
+  lastMove?: EnemyMoveKind;
+  intentLabel?: string;
 }
 
 export type SpellId = 'firebolt' | 'frost_nova' | 'chain_lightning' | 'oil_flask' | 'solar_flare';
@@ -288,6 +318,7 @@ export interface VisualEvent {
   actor?: 'hero' | 'companion' | 'enemy';
   actorId?: string;
   weaponArchetype?: string;
+  enemyMoveKind?: EnemyMoveKind;
 }
 
 export interface FallenRunRecord {

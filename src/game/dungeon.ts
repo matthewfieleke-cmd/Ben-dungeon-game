@@ -48,6 +48,10 @@ export function emptyStatus(): StatusEffects {
   };
 }
 
+function inBoundsCheck(tiles: Tile[][], x: number, y: number): boolean {
+  return y > 0 && y < tiles.length - 1 && x > 0 && x < (tiles[0]?.length ?? 0) - 1;
+}
+
 function createEnemy(
   rng: SeededRng,
   archetype: EnemyArchetype,
@@ -62,11 +66,11 @@ function createEnemy(
     EnemyArchetype,
     { name: string; hp: number; atk: number; def: number; xp: number; isBoss?: boolean }
   > = {
-    mire_stalker: { name: 'Mire Stalker', hp: 28, atk: 8, def: 1, xp: 24 },
-    cinder_cultist: { name: 'Cinder Cultist', hp: 22, atk: 9, def: 0, xp: 30 },
-    basalt_golem: { name: 'Basalt Golem', hp: 46, atk: 12, def: 4, xp: 42 },
-    voltaic_wisp: { name: 'Voltaic Wisp', hp: 20, atk: 10, def: 1, xp: 32 },
-    obsidian_warden: { name: 'Obsidian Warden', hp: 115, atk: 16, def: 5, xp: 140, isBoss: true },
+    mire_stalker: { name: 'Mire Stalker', hp: 30, atk: 8, def: 1, xp: 26 },
+    cinder_cultist: { name: 'Cinder Cultist', hp: 24, atk: 9, def: 1, xp: 32 },
+    basalt_golem: { name: 'Basalt Golem', hp: 48, atk: 12, def: 4, xp: 44 },
+    voltaic_wisp: { name: 'Voltaic Wisp', hp: 22, atk: 10, def: 1, xp: 34 },
+    obsidian_warden: { name: 'Obsidian Warden', hp: 122, atk: 16, def: 5, xp: 150, isBoss: true },
   };
 
   const base = specs[archetype];
@@ -89,6 +93,9 @@ function createEnemy(
     telegraph: null,
     cooldown: 0,
     lastHitTurn: -10,
+    aiPosture: 'stalk',
+    abilityCooldowns: {},
+    intentLabel: 'Stalking',
   };
 }
 
@@ -312,18 +319,36 @@ export function generateDungeonFloor(
   }
   tiles[shrinePos.y][shrinePos.x].terrain = 'shrine';
 
-  // Place dynamic environmental hazards across combat rooms (Water, Oil, Toxic Gas, Brambles)
-  // Always keep immediate player spawn tiles clear, and put an enticing starter Water or Oil pool in Room 1!
-  const hazardPool: SurfaceType[] = ['water', 'oil', 'toxic_gas', 'bramble'];
+  // Place dynamic environmental terrain & hazards across rooms (Grass, Water, Oil, Brambles, Toxic Gas)
+  // Place a safe lush crypt grass border patch in Room 0 so players immediately see overgrown crypt grass,
+  // and guarantee distinct Oil, Water, and Grass chambers in Rooms 1-3!
+  const fwdGrassSpot: Point = {
+    x: playerSpawn.x + fwd.dx * 2 - right.dx * 2,
+    y: playerSpawn.y + fwd.dy * 2 - right.dy * 2,
+  };
+  if (
+    inBoundsCheck(tiles, fwdGrassSpot.x, fwdGrassSpot.y) &&
+    tiles[fwdGrassSpot.y][fwdGrassSpot.x].terrain === 'floor'
+  ) {
+    paintHazardPatch(tiles, fwdGrassSpot.x, fwdGrassSpot.y, 'grass', 1, rng);
+  } else {
+    paintHazardPatch(tiles, spawnRoom.x + 1, spawnRoom.y + 1, 'grass', 1, rng);
+  }
+
+  const hazardPool: SurfaceType[] = ['grass', 'water', 'oil', 'bramble', 'toxic_gas'];
   for (let i = 1; i < rooms.length; i++) {
     const r = rooms[i];
-    const surface = i === 1 ? 'oil' : i === 2 ? 'water' : rng.pick(hazardPool);
-    const hx = rng.int(r.x + 1, r.x + r.w - 2);
-    const hy = rng.int(r.y + 1, r.y + r.h - 2);
+    const surface: SurfaceType =
+      i === 1 ? 'oil' : i === 2 ? 'water' : i === 3 ? 'grass' : rng.pick(hazardPool);
+    const hx = rng.int(r.x + 1, Math.max(r.x + 1, r.x + r.w - 2));
+    const hy = rng.int(r.y + 1, Math.max(r.y + 1, r.y + r.h - 2));
     paintHazardPatch(tiles, hx, hy, surface, rng.int(1, 2), rng);
-    if (floor >= 2 && rng.chance(0.45)) {
-      const s2 = rng.pick(hazardPool);
-      paintHazardPatch(tiles, r.x + 1, r.y + 1, s2, 1, rng);
+    if (rng.chance(0.58)) {
+      const secondaryPool: SurfaceType[] = ['grass', 'water', 'oil'];
+      const s2 = secondaryPool[(i + floor) % secondaryPool.length];
+      if (s2 !== surface) {
+        paintHazardPatch(tiles, r.x + 1, r.y + 1, s2, 1, rng);
+      }
     }
   }
   // Ensure stairs & shrine & spawn stay clean
@@ -343,7 +368,7 @@ export function generateDungeonFloor(
 
   const roster: EnemyArchetype[] =
     floor === 1
-      ? ['mire_stalker', 'mire_stalker', 'cinder_cultist', 'voltaic_wisp']
+      ? ['mire_stalker', 'cinder_cultist', 'voltaic_wisp', 'basalt_golem']
       : ['mire_stalker', 'cinder_cultist', 'basalt_golem', 'voltaic_wisp'];
 
   for (let i = 1; i < rooms.length; i++) {
